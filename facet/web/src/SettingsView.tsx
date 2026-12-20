@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState, ErrorState, SkeletonList } from "@/components/ui/states-kit";
 import { Container, Measure, Rail } from "./Container";
+import { buildPrefsBody } from "./lib/harnessPrefs";
 import { clearLocalProvider, maskKey, readLocalProvider, saveLocalProvider } from "./lib/localProvider";
 
 export type SettingsPane = "pairing" | "provider" | "prefs";
@@ -158,7 +159,10 @@ function PairingPane() {
 /** Browser-local BYOK. The saved key is read back masked; a full key is never
  *  rendered after save. Validation is the session client's own rule, so the
  *  pane cannot store something the session endpoint would refuse. */
-function ProviderPane({ signedIn, loginEnabled }: { signedIn: boolean; loginEnabled: boolean }) {
+/** `signedIn` is undefined while the whoami probe is unanswered: the identity
+ *  claims (login note / login button) stay unrendered then — a signed-in viewer
+ *  must never see "log in to save" during the probe. */
+function ProviderPane({ signedIn, loginEnabled }: { signedIn: boolean | undefined; loginEnabled: boolean }) {
   const { t } = useTranslation();
   const [stored, setStored] = useState(() => readLocalProvider());
   const [draft, setDraft] = useState({ baseUrl: "", apiKey: "", model: "" });
@@ -183,6 +187,11 @@ function ProviderPane({ signedIn, loginEnabled }: { signedIn: boolean; loginEnab
     errCode === "TOOL_KEY_AS_MODEL_KEY"
       ? t("facetShell.settings.provider.wgk")
       : t("facetShell.settings.provider.invalid");
+
+  // The spec's "no pane claims configured/connected before identity is known":
+  // the browser-local status could be read, but painting it beside a signed-in
+  // viewer's login note was the lie — wait for the probe, like the other panes.
+  if (signedIn === undefined) return <SkeletonList rows={3} />;
 
   return (
     <Card title={t("facetShell.settings.panes.provider")} data-testid="facet-settings-provider">
@@ -238,11 +247,11 @@ function ProviderPane({ signedIn, loginEnabled }: { signedIn: boolean; loginEnab
             {t("facetShell.settings.provider.saved")}
           </p>
         ) : null}
-        {!signedIn ? (
+        {signedIn === false ? (
           <p className="text-[11px] leading-5 text-muted-foreground">{t("facetShell.settings.provider.needLogin")}</p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="xs" disabled={!signedIn} onClick={save} data-testid="facet-settings-provider-save">
+          <Button size="xs" disabled={signedIn !== true} onClick={save} data-testid="facet-settings-provider-save">
             {t("facetShell.settings.provider.save")}
           </Button>
           {stored ? (
@@ -261,7 +270,7 @@ function ProviderPane({ signedIn, loginEnabled }: { signedIn: boolean; loginEnab
               {t("facetShell.settings.provider.clear")}
             </Button>
           ) : null}
-          {!signedIn && loginEnabled ? (
+          {signedIn === false && loginEnabled ? (
             <Button
               size="xs"
               variant="ghost"
@@ -333,42 +342,15 @@ function PrefsPane() {
     void loadPrefs();
   }, [loadPrefs]);
 
-  // Parse the draft's "name: value" lines; a malformed line is refused in
-  // place, never silently dropped (a lost ceiling is a lost safety bound).
+  // The body is built by lib/harnessPrefs (pure, tested): limits the UI does
+  // not display (perHarnessPerHour, perPack) must survive a save — the server
+  // replaces `limits` wholesale, so rebuilding it from the shown fields alone
+  // dropped them.
   const savePrefs = async () => {
     setPrefsErr(null);
     setPrefsSaved(false);
-    const kv = (text: string, what: string) => {
-      const out: Record<string, string> = {};
-      for (const line of text
-        .split(/\n+/)
-        .map((l) => l.trim())
-        .filter(Boolean)) {
-        const i = line.indexOf(":");
-        // Locale-neutral: the format hint lives in the localized label above;
-        // this string must not carry prose in any single language (spec R1).
-        if (i <= 0) throw new Error(`${what}: "${line}"`);
-        out[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
-      }
-      return out;
-    };
     try {
-      const models = kv(prefsDraft.models, "models");
-      const per = kv(prefsDraft.limitsPer, "limits");
-      const body: Record<string, unknown> = {
-        priority: prefsDraft.priority
-          .split(",")
-          .map((x) => x.trim())
-          .filter(Boolean),
-        models,
-        limits: {
-          ...(prefsDraft.total.trim() ? { total: Number(prefsDraft.total.trim()) } : {}),
-          ...(Object.keys(per).length
-            ? { perHarness: Object.fromEntries(Object.entries(per).map(([k, v]) => [k, Number(v)])) }
-            : {}),
-        },
-        subagents: prefsDraft.subagents,
-      };
+      const body = buildPrefsBody(prefs?.limits, prefsDraft);
       const r = await fetch("/api/harness-prefs", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -518,7 +500,7 @@ export function SettingsView({
         </Rail>
         <Measure className="space-y-4">
           {pane === "pairing" ? gated ?? <PairingPane /> : null}
-          {pane === "provider" ? <ProviderPane signedIn={Boolean(user)} loginEnabled={loginEnabled} /> : null}
+          {pane === "provider" ? <ProviderPane signedIn={user === undefined ? undefined : Boolean(user)} loginEnabled={loginEnabled} /> : null}
           {pane === "prefs" ? gated ?? <PrefsPane /> : null}
         </Measure>
       </Container>
