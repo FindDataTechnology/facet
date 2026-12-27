@@ -258,7 +258,7 @@
   .guide-lead code, .inline-code { font-family: var(--mono); font-size: 11.5px; background: #eef2ff; color: #3730a3; padding: 1px 5px; border-radius: 5px; }
   .code-block {
     background: #0f172a; color: #e2e8f0; border-radius: 9px; padding: 10px 12px; font-family: var(--mono);
-    font-size: 11px; line-height: 1.65; overflow-x: auto; white-space: pre; margin: 0 0 10px;
+    font-size: 11px; line-height: 1.65; overflow-x: auto; white-space: pre-wrap; word-break: break-word; margin: 0 0 10px;
   }
   .code-block .cm { color: #94a3b8; }
   .guide-list { margin: 8px 0 0; padding-left: 18px; color: #475569; font-size: 12px; }
@@ -677,11 +677,18 @@
     const started = sel.createdAt || (sel.packets || []).reduce((m, x) => (x.startedAt && (!m || x.startedAt < m) ? x.startedAt : m), null);
     const elapsedEnd = (sel.status === "running" || !sel.updatedAt) ? (p.generatedAt || Date.now()) : sel.updatedAt;
     const health = rt && rt.heartbeatFresh ? "泵在线" : "泵心跳不新鲜";
+    const modePlugin = sel.modePlugin || {};
+    const materials = Array.isArray(modePlugin.materials) ? modePlugin.materials : [];
+    const storyGroups = Array.isArray(sel.storyGroups) ? sel.storyGroups : [];
+    const modeLabel = sel.mode ? ((sel.modeName || modePlugin.name || sel.mode) + " · " + sel.mode) : null;
     meta.innerHTML = [
       '<span>创建 <code>' + esc(fmtTime(sel.createdAt)) + '</code></span>',
       '<span>已运行 <code>' + esc(started ? fmtDuration(elapsedEnd - started) : "—") + '</code></span>',
       '<span>baseSha <code>' + esc(shortSha(sel.baseSha) || "—") + '</code></span>',
       '<span>repo <code>' + esc(shortPath(sel.repoRoot)) + '</code></span>',
+      modeLabel ? '<span>开发模式 <code>' + esc(modeLabel) + '</code></span>' : "",
+      materials.length ? '<span title="' + esc(materials.map((m) => m.title || m.id).join("、")) + '">辅助材料 <code>' + materials.length + ' 份</code></span>' : "",
+      storyGroups.length ? '<span title="' + esc(storyGroups.map((g) => (g.key || "?") + " × " + (g.count || 0)).join("、")) + '">Story 分组 <code>' + storyGroups.length + ' 组</code></span>' : "",
       '<span>' + esc(health) + '</span>'
     ].join("");
 
@@ -743,7 +750,6 @@
     const prog = sel ? (sel.progress || {}) : {};
     const byStatus = sel ? (sel.byStatus || {}) : {};
     const cap = rt && rt.capacity != null ? rt.capacity : (sel && sel.capacity);
-    const scanDone = scan && scan.returned != null;
     let nowStep = "";
     if (sel) {
       if ((prog.active || 0) > 0 || (prog.queued || 0) > 0) nowStep = "run";
@@ -933,6 +939,7 @@
 
   function renderRuntime() {
     const p = state.payload;
+    const sel = p && p.selected;
     const rt = p && p.runtime;
     const card = $("runtimeCard");
     if (!rt) { card.innerHTML = '<div class="col-empty">暂无运行态数据</div>'; return; }
@@ -956,6 +963,7 @@
     const runnerState = rt.runner && rt.runner.state ? rt.runner.state : {};
     const items = [
       ["泵模式", esc(rt.pumpMode || hb.mode || "—")],
+      ["开发模式", esc(rt.devMode || (sel && sel.mode) || "—")],
       ["阶段", esc(stageLabel(rt.phase || "") || "—") + (rt.cooldownUntil ? ' <span class="warn">· 冷却至 ' + esc(fmtTime(rt.cooldownUntil)) + '</span>' : "")],
       ["心跳", fresh + ' <span class="muted" style="font-weight:400">· ' + esc(fmtAge(rt.heartbeatAgeMs)) + '前</span>'],
       ["并发容量", esc(rt.capacity ?? "—") + " 槽" + (rt.limit != null ? ' <span class="muted" style="font-weight:400">/ 单批上限 ' + esc(rt.limit) + '</span>' : "")],
@@ -988,14 +996,15 @@
       cli.status ? "# 查看泵状态\n" + cli.status : "",
       cli.show ? "# 查看当前批次全部包\n" + cli.show : "",
       cli.list ? "# 所有批次\n" + cli.list : "",
+      cli.modes ? "# 查看开发模式插件\n" + cli.modes : "",
       cli.goalScan ? "# 扫描产品/change 缺口\n" + cli.goalScan : "",
     ].filter(Boolean);
     card.innerHTML = '<h3>给智能体 / CLI 的同一份数据</h3>' +
       '<p class="guide-lead">人与智能体读同一个只读接口：<code>' + esc(endpoint) + '</code>。页面每 5 秒拉一次；智能体可直接 GET，不需要解析页面 HTML。</p>' +
       '<pre class="code-block"><span class="cm"># 当前 sprint 摘要 + 运行中任务</span>\ncurl -s ' + esc(origin + endpoint) + ' | jq \'{sprint:.selectedId, progress:.selected.progress, running:[.selected.packets[]|select(.status=="running")|.id]}\'\n\n<span class="cm"># 只看需要关注的包（精简字段）</span>\ncurl -s \'' + esc(origin + endpoint) + '?view=summary&column=attention\' | jq \'.selected.packets[]|{id,title,status,lastError}\'</pre>' +
-      '<div class="guide-box" open><details open><summary>接口参数</summary><dl class="query-list">' + (queryRows || "<dt>—</dt><dd>暂无</dd>") + '</dl></details></div>' +
-      '<div class="guide-box"><details open><summary>智能体读法（' + agents.length + ' 条）</summary><ul class="guide-list">' + agents.map((g) => '<li>' + esc(g) + '</li>').join("") + '</ul></details></div>' +
-      '<div class="guide-box"><details><summary>CLI 等价命令（工作目录：' + esc(cli.cwd || "—") + '）</summary><pre>' + esc(cliLines.join("\n\n") || "暂无") + '</pre></details></div>';
+      '<details open class="guide-box"><summary>接口参数</summary><dl class="query-list">' + (queryRows || "<dt>—</dt><dd>暂无</dd>") + '</dl></details>' +
+      '<details open class="guide-box"><summary>智能体读法（' + agents.length + ' 条）</summary><ul class="guide-list">' + agents.map((g) => '<li>' + esc(g) + '</li>').join("") + '</ul></details>' +
+      '<details class="guide-box"><summary>CLI 等价命令（工作目录：' + esc(cli.cwd || "—") + '）</summary><pre>' + esc(cliLines.join("\n\n") || "暂无") + '</pre></details>';
   }
 
   function findPacket(id) {
@@ -1056,6 +1065,9 @@
     extraRows.push(kv("状态", esc(statusLabel(p.status)) + ' <span class="muted mono">(' + esc(p.status || "unknown") + ')</span>'));
     extraRows.push(kv("来源", esc(p.source || "—")));
     extraRows.push(kv("Blueprint", esc(p.blueprint || "—")));
+    if (p.group) extraRows.push(kv("Sprint 分组", esc(p.group), true));
+    const packetMaterials = Array.isArray(p.materials) ? p.materials : ((state.payload?.selected?.modePlugin?.materials) || []);
+    if (packetMaterials.length) extraRows.push(kv("模式辅助材料", esc(packetMaterials.map((m) => m.title || m.id).join("、"))));
     extraRows.push(kv("Story ID", esc(p.storyId || "—"), true));
     extraRows.push(kv("Change ID", esc(p.changeId || "—"), true));
     extraRows.push(kv("Candidate", esc(p.candidateId || "—"), true));
