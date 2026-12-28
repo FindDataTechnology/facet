@@ -7,10 +7,12 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSourceAlertRouter, detectSourceAnomaly } from "../lib/source-alert-router.js";
+import { guardWatermarkRegression } from "../lib/gov-watermark-regression.js";
 import { expandDossierTimeline } from "../lib/entity-dossier-timeline.js";
 import { askWhatWouldOverturn, readEntityDossier } from "../lib/entity-dossier.js";
 import { askPolicyScope, readPolicyScope } from "../lib/policy-scope-citation.js";
 import { diffSourceStream } from "../lib/gov-stream-diff.js";
+import { readSourceWatermark } from "../lib/gov-watermark-api.js";
 import { readRegimeTimeseries, readSharedToolFaceSession } from "../lib/regime-timeseries.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,6 +82,13 @@ const STREAM_DIFF_DOC = () => {
   try { return p ? JSON.parse(readFileSync(p, "utf8")) : load("test/fixtures/gov/stream-diff.json"); }
   catch { fail(`信息流差分样例读不出（${p ?? "test/fixtures/gov/stream-diff.json"}）`); }
 };
+// 水位机读样例（stream_health 快照契约形状，合成样例非 fd-info 实时回执）；
+// GOV_STORIES_WATERMARK_FILE 可指向变异副本证判据会红，真实回执缺失时蓝图仍保持 draft。
+const WATERMARK_DOC = () => {
+  const p = process.env.GOV_STORIES_WATERMARK_FILE;
+  try { return p ? JSON.parse(readFileSync(p, "utf8")) : load("test/fixtures/gov/watermark-api.json"); }
+  catch { fail(`水位机读样例读不出（${p ?? "test/fixtures/gov/watermark-api.json"}）`); }
+};
 // sample.body 是 1000 字截断的 JSON：只解析闭合的整行对象，截断的末行不计入。
 const rows = () => {
   const body = String(GOV().demo?.sample?.body ?? "");
@@ -90,6 +99,13 @@ const rows = () => {
 
 const FIELDS = ["status", "watermark_published", "watermark_item_id", "last_success_at", "last_error", "consecutive_failures", "lag_p95_seconds"];
 const bySource = (id) => { const r = rows().find((x) => x.source === id); if (!r) fail(`样例缺 source=${id}`); return r; };
+// 水位回退护栏样例（stream_health 两轮快照契约形状，合成样例非 fd-info 实时回执）；
+// GOV_STORIES_WATERMARK_REGRESSION_FILE 可指向变异副本证判据会红。
+const WATERMARK_REGRESSION_DOC = () => {
+  const p = process.env.GOV_STORIES_WATERMARK_REGRESSION_FILE;
+  try { return p ? JSON.parse(readFileSync(p, "utf8")) : load("test/fixtures/gov/watermark-regression.json"); }
+  catch { fail(`水位回退护栏样例读不出（${p ?? "test/fixtures/gov/watermark-regression.json"}）`); }
+};
 
 const CHECKS = {
   "us-gov-source-streams.acc-gov-1": () => {
@@ -258,6 +274,158 @@ const CHECKS = {
     if (!/停更时长/.test(String(resCall.payload?.summary ?? ""))) fail("解除通知摘要未写明停更时长");
     if (router.state().length !== 0) fail("解除后活跃异常未清空");
     return `恢复检查发出解除通知，同通道 ${JSON.stringify(initialChannels)}，停更时长 ${resolved.downtime_seconds}s`;
+  },
+  // ── us-gov-watermark-regression-guard：水位回退不被当成正常推进吞掉 ──
+  "us-gov-watermark-regression-guard.acc-gov-reg-1": () => {
+    // 判词（契约形状，合成样例，非 fd-info 实时回执）：上一轮 T1/I1 → 下一轮
+    // watermark_published 早于 T1 或 watermark_item_id 不回指 I1 → 返回该源 regression 标记，
+    // 上次水位（T1/I1）与当前读数并排保留，高水位保留 T1/I1 不被静默覆盖。
+    const doc = WATERMARK_REGRESSION_DOC();
+    if (doc?._fixture?.kind !== "synthetic-contract-shape" || doc?._fixture?.not_a_receipt !== true) {
+      fail("水位回退护栏样例必须显式标注合成契约形状（非实时回执）");
+    }
+    const source = doc.source;
+    const previous = doc.previous_round;
+    const previousRow = (previous?.sources ?? []).find((row) => row?.source === source);
+    if (!previousRow?.watermark_published || !previousRow?.watermark_item_id) {
+      fail(`样例上一轮缺 ${source} 的水位 T1/I1`);
+    }
+    const T1 = previousRow.watermark_published;
+    const I1 = previousRow.watermark_item_id;
+
+    // 场景 A：watermark_published 早于 T1
+    const regressedTime = guardWatermarkRegression({
+      source,
+      previous,
+      stream_health: doc.current_round_time_regressed,
+    });
+    if (!regressedTime.ok) fail(`水位早于 T1 样例未跑通：${JSON.stringify(regressedTime.gaps)}`);
+    if (regressedTime.regression !== true || regressedTime.classification !== "regression") {
+      fail(`水位早于 T1 未标 regression：regression=${regressedTime.regression} classification=${regressedTime.classification}`);
+    }
+    if (!regressedTime.reasons.includes("watermark_time_regressed")) {
+      fail(`水位早于 T1 未给出 watermark_time_regressed：${JSON.stringify(regressedTime.reasons)}`);
+    }
+    if (regressedTime.previous?.watermark_published !== T1 || regressedTime.previous?.watermark_item_id !== I1) {
+      fail(`上次水位 ${T1}/${I1} 未原样保留：${JSON.stringify(regressedTime.previous)}`);
+    }
+    const regressedCurrent = regressedTime.current;
+    if (
+      !regressedCurrent ||
+      regressedCurrent.watermark_published === T1 ||
+      !(regressedCurrent.watermark_published_ms < regressedTime.previous.watermark_published_ms)
+    ) {
+      fail(`当前读数未与上次水位并排保留：${JSON.stringify(regressedCurrent)}`);
+    }
+    if (regressedTime.high_watermark?.watermark_published !== T1 || regressedTime.high_watermark?.watermark_item_id !== I1) {
+      fail(`回退后高水位被覆盖：${JSON.stringify(regressedTime.high_watermark)}（应保留 ${T1}/${I1}）`);
+    }
+    if (regressedTime.preserved_previous !== true) fail("回退后 preserved_previous 不为 true");
+
+    // 场景 B：watermark_item_id 不回指 I1（同水位时间不同条目 id）
+    const unlinked = guardWatermarkRegression({
+      source,
+      previous,
+      stream_health: doc.current_round_item_unlinked,
+    });
+    if (!unlinked.ok) fail(`条目不回指样例未跑通：${JSON.stringify(unlinked.gaps)}`);
+    if (unlinked.regression !== true || !unlinked.reasons.includes("watermark_item_unlinked")) {
+      fail(`条目 id 不回指 I1 未标 regression/watermark_item_unlinked：${JSON.stringify({ regression: unlinked.regression, reasons: unlinked.reasons })}`);
+    }
+    if (unlinked.previous?.watermark_item_id !== I1 || unlinked.current?.watermark_item_id === I1) {
+      fail("条目不回指样例未并排保留上一轮/当前条目 id");
+    }
+    if (unlinked.high_watermark?.watermark_published !== T1 || unlinked.high_watermark?.watermark_item_id !== I1) {
+      fail(`条目不回指时高水位未保留 ${T1}/${I1}：${JSON.stringify(unlinked.high_watermark)}`);
+    }
+
+    // 负例对照：正常推进（时间更晚 + 新条目）不得误报回退，高水位应推进到新水位
+    const advanced = guardWatermarkRegression({
+      source,
+      previous,
+      stream_health: doc.current_round_advance,
+    });
+    if (!advanced.ok) fail(`正常推进样例未跑通：${JSON.stringify(advanced.gaps)}`);
+    if (advanced.regression !== false || advanced.classification !== "ok") {
+      fail(`正常推进被误报回退：regression=${advanced.regression} reasons=${JSON.stringify(advanced.reasons)}`);
+    }
+    const advanceRow = (doc.current_round_advance?.sources ?? []).find((row) => row?.source === source);
+    if (!advanceRow) fail("正常推进样例缺目标来源行");
+    if (
+      advanced.high_watermark?.watermark_published !== advanceRow.watermark_published ||
+      advanced.high_watermark?.watermark_item_id !== advanceRow.watermark_item_id
+    ) {
+      fail("正常推进后高水位未更新为当前读数");
+    }
+    return `${source} T1=${T1} I1=${I1}：水位早于 T1 → regression（保留 ${T1}/${I1} 并排当前读数）；` +
+      "条目 id 不回指 I1 → regression + watermark_item_unlinked；正常推进不误报且高水位更新" +
+      "（合成契约样例，非 fd-info 实时回执）";
+  },
+  "us-gov-watermark-regression-guard.acc-gov-reg-2": () => {
+    // 判词：某来源当前 watermark_published=null（demo.sample 中的 govcn）与上一轮非空水位对照 →
+    // 判为异常候选并附 lag_p95_seconds 与 consecutive_failures，不把 null 当作 0 或正常水位。
+    const doc = WATERMARK_REGRESSION_DOC();
+    if (doc?._fixture?.kind !== "synthetic-contract-shape" || doc?._fixture?.not_a_receipt !== true) {
+      fail("水位回退护栏样例必须显式标注合成契约形状（非实时回执）");
+    }
+    const previous = doc.previous_round;
+    const prevGov = (previous?.sources ?? []).find((row) => row?.source === "govcn");
+    if (!prevGov?.watermark_published || !prevGov?.watermark_item_id) {
+      fail("样例上一轮缺 govcn 非空水位 T1/I1");
+    }
+    const T1 = prevGov.watermark_published;
+    const I1 = prevGov.watermark_item_id;
+
+    const govcn = bySource("govcn");
+    if (govcn.watermark_published !== null) {
+      fail(`demo.sample govcn 水位应为 null，实为 ${JSON.stringify(govcn.watermark_published)}`);
+    }
+
+    const out = guardWatermarkRegression({
+      source: "govcn",
+      previous,
+      stream_health: { sources: [govcn] },
+    });
+    if (!out.ok) fail(`govcn null 水位对照未跑通：${JSON.stringify(out.gaps)}`);
+    if (out.anomaly_candidate !== true) {
+      fail(`govcn null 水位未判为异常候选：classification=${out.classification}`);
+    }
+    if (out.classification === "ok") fail("govcn null 水位被当成正常水位");
+    if (!out.reasons.includes("watermark_missing_after_watermark")) {
+      fail(`govcn null 水位未标 watermark_missing_after_watermark：${JSON.stringify(out.reasons)}`);
+    }
+    if (out.current?.watermark_published !== null || out.current?.watermark_published_ms !== null) {
+      fail(`当前 null 水位被改写：${JSON.stringify(out.current)}`);
+    }
+    if (out.lag_p95_seconds !== govcn.lag_p95_seconds) {
+      fail(`异常候选未附 lag_p95_seconds=${govcn.lag_p95_seconds}，实为 ${out.lag_p95_seconds}`);
+    }
+    if (out.consecutive_failures !== govcn.consecutive_failures) {
+      fail(`异常候选未附 consecutive_failures=${govcn.consecutive_failures}，实为 ${out.consecutive_failures}`);
+    }
+    if (out.previous?.watermark_published !== T1 || out.previous?.watermark_item_id !== I1) {
+      fail("govcn 上次非空水位未并排保留");
+    }
+    if (out.high_watermark?.watermark_published !== T1 || out.high_watermark?.watermark_item_id !== I1) {
+      fail(`govcn 高水位被 null 覆盖：${JSON.stringify(out.high_watermark)}（应保留 ${T1}/${I1}）`);
+    }
+    if (out.current?.watermark_published === 0 || out.high_watermark?.watermark_published === 0) {
+      fail("null 水位被当作 0");
+    }
+
+    // 失败计数非零时同样随异常候选附出，不被吞掉
+    const failing = { ...govcn, consecutive_failures: 3 };
+    const failOut = guardWatermarkRegression({
+      source: "govcn",
+      previous,
+      stream_health: { sources: [failing] },
+    });
+    if (!failOut.ok || failOut.anomaly_candidate !== true || failOut.consecutive_failures !== 3) {
+      fail(`govcn 失败计数未随异常候选附出：${JSON.stringify({ ok: failOut.ok, anomaly_candidate: failOut.anomaly_candidate, consecutive_failures: failOut.consecutive_failures })}`);
+    }
+    return `govcn 当前 watermark_published=null vs 上一轮 ${T1}/${I1} → anomaly_candidate，` +
+      `附 lag_p95_seconds=${out.lag_p95_seconds}、consecutive_failures=${out.consecutive_failures}；` +
+      "null 保持 null 非 0 非正常水位，高水位保留上次非空读数（合成契约样例 + demo.sample 真实字段形状）";
   },
   "us-gov-dossier-timeline.acc-gov-tl-1": () => {
     // 判词：从实体档案展开完整时间线——事件按时间升序、每条带来源、条数与档案计数一致。
@@ -872,6 +1040,153 @@ const CHECKS = {
       `${fromWm.watermark_published}/${fromWm.watermark_item_id}；` +
       `${out.counts.scanned} 条陈旧/区间外/他源条目全部排除不计入（stale ${out.counts.excluded_stale}），不凑数；` +
       "水位变而列表空负例 fail-closed（合成契约样例，非 fd-info 实时回执）";
+  },
+// ── us-gov-watermark-api：水位可机读——按来源取当前水位与更新时间 ──
+  "us-gov-watermark-api.acc-gov-wm-1": () => {
+    // 判词（契约形状，合成样例，非 fd-info 实时回执）：某来源有连续水位记录 →
+    // 按来源机读请求水位 → 返回当前水位值、对应条目 id 与更新时间，全部机读；
+    // 残缺/非法时间/零水位/来源不匹配一律 fail-closed，不拿部分对象冒充。
+    const doc = WATERMARK_DOC();
+    if (doc?._fixture?.kind !== "synthetic-contract-shape" || doc?._fixture?.not_a_receipt !== true) {
+      fail("水位机读样例必须显式标注合成契约形状（非实时回执）");
+    }
+    const catalog = load("market-catalog.json");
+    const fdInfo = (catalog?.mcpServers ?? []).find((s) => s?.name === "fd-info");
+    if (!fdInfo) fail("market-catalog 缺 fd-info 条目");
+    if (!String(fdInfo.description ?? "").includes("stream_health")) fail("fd-info 合同描述缺 stream_health");
+    const annotations = load("market-annotations.json");
+    const streamHealthAnn = annotations?.entries?.["fd-info"]?.annotation?.tools?.stream_health;
+    if (!streamHealthAnn) fail("market-annotations 缺 fd-info.stream_health 工具注解");
+    const brief = String(streamHealthAnn?.canonical?.brief ?? "");
+    if (!/watermark/i.test(brief) || !/last success/i.test(brief)) {
+      fail("fd-info stream_health 注解未写明 watermark 与最近成功时间");
+    }
+
+    const source = doc.expected_source;
+    const snapshot = doc.stream_health;
+    if (!source || !Array.isArray(snapshot?.sources)) fail("样例缺 expected_source 或 stream_health.sources");
+    const out = readSourceWatermark({ source, stream_health: snapshot });
+    if (!out.ok) fail(`水位机读请求未过：${JSON.stringify(out.gaps)}`);
+    if (out.state !== "watermark" || out.has_watermark !== true) {
+      fail(`有水位来源应返回 state=watermark/has_watermark=true：state=${out.state}`);
+    }
+    const expectedRow = snapshot.sources.find((row) => row?.source === source);
+    if (!expectedRow) fail(`样例快照缺来源 ${source}`);
+    for (const [field, expected] of [
+      ["watermark_published", "2026-12-04T00:00:00Z"],
+      ["watermark_item_id", "fe660be18facca16f3f5a3c688b4043ad74cba8f"],
+      ["updated_at", "2026-12-06T12:16:45Z"],
+      ["last_success_at", "2026-12-06T12:16:45Z"],
+    ]) {
+      if (out[field] !== expected) fail(`${field} 期望 ${expected}，实为 ${JSON.stringify(out[field])}`);
+    }
+    if (expectedRow.watermark_published !== out.watermark_published) fail("快照锚点与期望水位不一致（变异样例）");
+    if (out.watermark?.published_at !== "2026-12-04T00:00:00Z") fail("watermark.published_at 期望 2026-12-04T00:00:00Z");
+    if (out.watermark?.item_id !== "fe660be18facca16f3f5a3c688b4043ad74cba8f") {
+      fail("watermark.item_id 期望 fe660be18facca16f3f5a3c688b4043ad74cba8f");
+    }
+    if (out.watermark?.updated_at !== "2026-12-06T12:16:45Z") fail("watermark.updated_at 期望 2026-12-06T12:16:45Z");
+    if (!Number.isFinite(out.watermark?.published_ms) || !Number.isFinite(out.watermark?.updated_ms)) {
+      fail("watermark 时间未给出可比较的毫秒字段");
+    }
+    if (out.watermark.updated_ms !== Date.parse("2026-12-06T12:16:45Z")) fail("watermark.updated_ms 不可机读对齐");
+    const roundTripped = JSON.parse(JSON.stringify(out));
+    if (roundTripped.watermark?.item_id !== "fe660be18facca16f3f5a3c688b4043ad74cba8f") fail("结果不可无损 JSON 机读");
+    if (roundTripped.watermark === 0 || typeof roundTripped.watermark !== "object") fail("机读 watermark 形状异常");
+
+    // 经 MCP 传输包装（content[].text）与单行载荷同样可取
+    const viaMcp = readSourceWatermark(
+      { content: [{ type: "text", text: JSON.stringify(snapshot) }] },
+      { source },
+    );
+    if (!viaMcp.ok || viaMcp.watermark_item_id !== "fe660be18facca16f3f5a3c688b4043ad74cba8f") {
+      fail(`MCP content 包装形状未按来源取到水位：${JSON.stringify(viaMcp.gaps)}`);
+    }
+    const viaRow = readSourceWatermark({ ...expectedRow });
+    if (!viaRow.ok || viaRow.watermark_published !== "2026-12-04T00:00:00Z") {
+      fail(`单行载荷未按来源取到水位：${JSON.stringify(viaRow.gaps)}`);
+    }
+
+    // 负例：水位时间残缺 / 零 / 缺条目 id → fail-closed，不返回部分对象
+    for (const [label, mutate, expectedReason] of [
+      ["非法水位时间", (row) => { row.watermark_published = "not-a-time"; }, "watermark_time_invalid"],
+      ["零水位", (row) => { row.watermark_published = 0; }, "watermark_time_invalid"],
+      ["缺条目 id", (row) => { row.watermark_item_id = null; }, "watermark_item_id_missing"],
+      ["缺更新时间", (row) => { row.last_success_at = null; }, "updated_at_missing"],
+    ]) {
+      const mutated = JSON.parse(JSON.stringify(snapshot));
+      mutate(mutated.sources.find((row) => row?.source === source));
+      const bad = readSourceWatermark({ source, stream_health: mutated });
+      if (bad.ok || bad.watermark !== null) fail(`${label} 仍返回了水位对象`);
+      if (!bad.gaps.some((g) => g.reason === expectedReason)) {
+        fail(`${label} 未返回 ${expectedReason}：${JSON.stringify(bad.gaps)}`);
+      }
+    }
+    const mismatch = readSourceWatermark({ source, stream_health: snapshot.sources.find((r) => r.source !== source) });
+    if (mismatch.ok || !mismatch.gaps.some((g) => g.reason === "source_mismatch")) {
+      fail("单行来源不匹配未 fail-closed");
+    }
+    return `${source} 水位机读：published=${out.watermark_published} item=${out.watermark_item_id} ` +
+      `updated=${out.updated_at}（毫秒可解析，JSON 无损）；MCP 包装/单行同答；` +
+      "残缺/零水位/缺条目/缺更新时间/来源不匹配负例均 fail-closed（合成契约样例，非 fd-info 实时回执）";
+  },
+  "us-gov-watermark-api.acc-gov-wm-2": () => {
+    // 判词：某来源从未成功抓取 → 请求水位 → 明确返回「无水位」状态（state=no_watermark,
+    // has_watermark=false, watermark=null），不返回 0 或空对象冒充；
+    // 未知来源与损坏载荷 fail-closed，不伪装成无水位。
+    const doc = WATERMARK_DOC();
+    if (doc?._fixture?.kind !== "synthetic-contract-shape" || doc?._fixture?.not_a_receipt !== true) {
+      fail("水位机读样例必须显式标注合成契约形状（非实时回执）");
+    }
+    const snapshot = doc.stream_health;
+    const never = doc.never_succeeded_source;
+    const missing = doc.missing_watermark_source;
+    if (!Array.isArray(snapshot?.sources)) fail("样例缺 stream_health.sources");
+    const neverRow = snapshot.sources.find((row) => row?.source === never);
+    if (!neverRow) fail(`样例快照缺从未成功来源 ${never}`);
+    if (neverRow.watermark_published !== null || neverRow.last_success_at !== null) {
+      fail("样例从未成功来源应无 watermark_published 与 last_success_at");
+    }
+
+    const out = readSourceWatermark({ source: never, stream_health: snapshot });
+    if (!out.ok) fail(`无水位请求本身应成功返回状态：${JSON.stringify(out.gaps)}`);
+    if (out.state !== "no_watermark") fail(`从未成功来源应 state=no_watermark，实为 ${out.state}`);
+    if (out.has_watermark !== false) fail("从未成功来源 has_watermark 应为 false");
+    if (out.reason !== "never_succeeded") fail(`无水位原因期望 never_succeeded，实为 ${out.reason}`);
+    if (out.watermark !== null) fail(`无水位时 watermark 必须为 null，实为 ${JSON.stringify(out.watermark)}`);
+    if (out.watermark === 0 || (typeof out.watermark === "object" && out.watermark !== null)) {
+      fail("无水位不得以 0 或空对象冒充");
+    }
+    for (const field of ["watermark_published", "watermark_item_id", "updated_at", "updated_ms", "last_success_at"]) {
+      if (out[field] !== null) fail(`无水位时 ${field} 必须为 null，实为 ${JSON.stringify(out[field])}`);
+    }
+    const serialized = JSON.stringify(out);
+    if (!/"state":"no_watermark"/.test(serialized) || !/"watermark":null/.test(serialized)) {
+      fail("无水位状态不可 JSON 机读");
+    }
+
+    // 已成功抓取但尚无水位（govcn）→ 同样明确 no_watermark，但保留最近成功时间
+    const missingRow = snapshot.sources.find((row) => row?.source === missing);
+    if (!missingRow) fail(`样例快照缺无水位来源 ${missing}`);
+    const noWm = readSourceWatermark({ source: missing, stream_health: snapshot });
+    if (!noWm.ok || noWm.state !== "no_watermark" || noWm.has_watermark !== false || noWm.watermark !== null) {
+      fail(`已成功但无水位来源未返回 no_watermark/null：state=${noWm.state} wm=${JSON.stringify(noWm.watermark)}`);
+    }
+    if (noWm.reason !== "watermark_missing") fail(`已成功但无水位原因期望 watermark_missing，实为 ${noWm.reason}`);
+    if (noWm.last_success_at !== "2026-12-05T21:17:06Z") fail("已成功但无水位应保留 last_success_at=2026-12-05T21:17:06Z");
+    if (missingRow.last_success_at !== "2026-12-05T21:17:06Z") fail("样例无水位行 last_success_at 与期望不一致（变异样例）");
+
+    // 负例：未知来源 / 载荷缺失 → fail-closed，不当作无水位
+    const unknown = readSourceWatermark({ source: "no-such-source", stream_health: snapshot });
+    if (unknown.ok || unknown.state !== "error") fail("未知来源仍判过");
+    if (!unknown.gaps.some((g) => g.reason === "source_not_found")) fail("未知来源未返回 source_not_found");
+    const noPayload = readSourceWatermark({ source: never });
+    if (noPayload.ok || !noPayload.gaps.some((g) => g.reason === "payload_missing")) {
+      fail("缺载荷未 fail-closed");
+    }
+    return `${never} 明确返回 state=no_watermark（reason=never_succeeded, watermark=null，非 0/空对象）；` +
+      `${missing} 返回 no_watermark（reason=watermark_missing，保留 last_success_at=${noWm.last_success_at}）；` +
+      "未知来源/缺载荷负例 fail-closed（合成契约样例，非 fd-info 实时回执）";
   },
 };
 const check = CHECKS[`${story}.${scenario}`];
