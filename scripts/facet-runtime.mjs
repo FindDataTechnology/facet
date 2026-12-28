@@ -17,6 +17,7 @@
 // state in state.json; logs in logs/sync.log. All mutating commands take
 // $FACET_RUNTIME_DIR/sync.lock so only one writer can update/restart at once.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -419,6 +420,97 @@ export function isReadyRelease(releaseDir, sha) {
   );
 }
 
+// Web build cache: most Tide main commits are docs/openspec/server-only and do
+// not change the Vite source tree. Rebuilding dist for every commit takes
+// 10-15 min under 18-lane load, so the runtime cannot keep up with main.
+// Cache key covers facet/web + packages/core + locale checker + shared web
+// dependency install identity; cache entries are copied (never symlinked) into
+// the immutable release so pruning the cache can never break an active release.
+function listPublicFiles(publicDir, base = publicDir, out = []) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(publicDir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const full = path.join(publicDir, entry.name);
+    if (entry.isDirectory()) listPublicFiles(full, base, out);
+    else if (entry.isFile()) out.push(path.relative(base, full));
+  }
+  return out;
+}
+
+export function webBuildCacheKey({ repo, sha, config, gitFn = git, stat = fs.statSync } = {}) {
+  const parts = [];
+  // Frontend sources excluding public/: public files are copied verbatim by
+  // Vite, so they are overlaid from the new release on every cache hit and de-
+  // overlayed before storing the cache. That way a public/*.html tweak never
+  // forces a 10+ minute rebuild.
+  let webSources = "missing";
+  try {
+    const listed = String(
+      gitFn(
+        repo,
+        ["ls-tree", "-r", "--full-tree", sha, "--", "facet/web", "packages/core", "scripts/check-locales.js"],
+        { allowFailure: true },
+      ) || "",
+    );
+    const relevant = listed
+      .split("\n")
+      .filter((line) => line && !line.includes("\tfacet/web/public/"))
+      .sort()
+      .join("\n");
+    if (relevant) webSources = crypto.createHash("sha256").update(relevant).digest("hex").slice(0, 24);
+  } catch {
+    // keep missing marker
+  }
+  parts.push(`sources=${webSources}`);
+  let depMtime = "none";
+  try {
+    depMtime = String(stat(path.join(config.sharedWebNodeModules || "", ".package-lock.json")).mtimeMs);
+  } catch {
+    // no lock metadata
+  }
+  parts.push(`depsDir=${config.sharedWebNodeModules || ""}`, `depsLockMtime=${depMtime}`, `node=${process.version}`);
+  return crypto.createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 24);
+}
+
+export function pruneWebBuildCache(cacheRoot, keep = 3, keepKey = null) {
+  let entries = [];
+  try {
+    entries = fs
+      .readdirSync(cacheRoot, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+      .map((e) => {
+        const dir = path.join(cacheRoot, e.name);
+        let mtimeMs = 0;
+        try {
+          mtimeMs = fs.statSync(dir).mtimeMs;
+        } catch {
+          // ignore
+        }
+        return { name: e.name, dir, mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  } catch {
+    return [];
+  }
+  const keepNames = new Set(entries.slice(0, keep).map((e) => e.name));
+  if (keepKey) keepNames.add(keepKey);
+  const removed = [];
+  for (const entry of entries) {
+    if (keepNames.has(entry.name)) continue;
+    try {
+      fs.rmSync(entry.dir, { recursive: true, force: true });
+      removed.push(entry.name);
+    } catch {
+      // best effort
+    }
+  }
+  return removed;
+}
+
 export function buildRelease({ runtimeDir, repo, sha, config, log }) {
   const releaseDir = path.join(runtimeDir, "releases", sha);
   if (isReadyRelease(releaseDir, sha)) {
@@ -443,25 +535,42 @@ export function buildRelease({ runtimeDir, repo, sha, config, log }) {
     );
     materializeWebNodeModules(releaseDir, config.sharedWebNodeModules);
 
-    const buildLog = path.join(runtimeDir, "logs", `build-${shortSha(sha)}.log`);
-    fs.mkdirSync(path.dirname(buildLog), { recursive: true });
-    log(`building web dist for ${shortSha(sha)}`);
-    const build = spawnSync("npm", ["run", "build"], {
-      cwd: path.join(releaseDir, "facet", "web"),
-      env: {
-        ...process.env,
-        PATH: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${process.env.PATH || ""}`,
-      },
-      encoding: "utf8",
-      maxBuffer: 128 * 1024 * 1024,
-    });
-    fs.writeFileSync(
-      buildLog,
-      `$ npm run build\n\n--- stdout ---\n${build.stdout || ""}\n--- stderr ---\n${build.stderr || ""}\n`,
-    );
-    if (build.error) throw build.error;
-    if (build.status !== 0) {
-      throw new Error(`web build failed (exit ${build.status}); see ${buildLog}`);
+    const cacheRoot = path.join(runtimeDir, "web-build-cache");
+    const cacheKey = webBuildCacheKey({ repo, sha, config });
+    const cacheDir = path.join(cacheRoot, cacheKey);
+    const distDir = path.join(releaseDir, "facet", "web", "dist");
+    let builtWeb = false;
+    if (fs.existsSync(path.join(cacheDir, "index.html"))) {
+      fs.rmSync(distDir, { recursive: true, force: true });
+      fs.cpSync(cacheDir, distDir, { recursive: true });
+      // Overlay the release's own public/ verbatim (cache stores dist without public/).
+      const publicDir = path.join(releaseDir, "facet", "web", "public");
+      for (const entry of fs.existsSync(publicDir) ? fs.readdirSync(publicDir) : []) {
+        fs.cpSync(path.join(publicDir, entry), path.join(distDir, entry), { recursive: true, force: true });
+      }
+      log(`reusing cached web dist for ${shortSha(sha)} (${cacheKey.slice(0, 12)})`);
+    } else {
+      const buildLog = path.join(runtimeDir, "logs", `build-${shortSha(sha)}.log`);
+      fs.mkdirSync(path.dirname(buildLog), { recursive: true });
+      log(`building web dist for ${shortSha(sha)}`);
+      const build = spawnSync("npm", ["run", "build"], {
+        cwd: path.join(releaseDir, "facet", "web"),
+        env: {
+          ...process.env,
+          PATH: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${process.env.PATH || ""}`,
+        },
+        encoding: "utf8",
+        maxBuffer: 128 * 1024 * 1024,
+      });
+      fs.writeFileSync(
+        buildLog,
+        `$ npm run build\n\n--- stdout ---\n${build.stdout || ""}\n--- stderr ---\n${build.stderr || ""}\n`,
+      );
+      if (build.error) throw build.error;
+      if (build.status !== 0) {
+        throw new Error(`web build failed (exit ${build.status}); see ${buildLog}`);
+      }
+      builtWeb = true;
     }
 
     for (const rel of ["facet/index.js", "facet/cli/facet.js"]) {
@@ -471,6 +580,19 @@ export function buildRelease({ runtimeDir, repo, sha, config, log }) {
       if (check.status !== 0) {
         throw new Error(`${rel} syntax check failed: ${(check.stderr || "").trim().slice(0, 300)}`);
       }
+    }
+
+    if (builtWeb) {
+      fs.mkdirSync(cacheRoot, { recursive: true });
+      const tmp = path.join(cacheRoot, `.tmp-${cacheKey}-${process.pid}`);
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.cpSync(distDir, tmp, { recursive: true });
+      for (const rel of listPublicFiles(path.join(releaseDir, "facet", "web", "public"))) {
+        fs.rmSync(path.join(tmp, rel), { recursive: true, force: true });
+      }
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+      fs.renameSync(tmp, cacheDir);
+      pruneWebBuildCache(cacheRoot, 3, cacheKey);
     }
 
     const webAsset = resolveWebAsset(releaseDir);
@@ -665,7 +787,22 @@ export async function activateRelease({
   throw new Error(failure);
 }
 
-export function pruneReleases({ runtimeDir, config, log, state = readState(runtimeDir) }) {
+/** Return pids whose argv still references this release dir (e.g. a detached
+ * sprint runner or launcher re-execing). We cannot delete a release that a
+ * long-lived process was started from: Node may lazily import chunks later. */
+export function releaseProcessesUsing(releaseDir, { pgrep = spawnSync } = {}) {
+  const res = pgrep("pgrep", ["-f", releaseDir], { encoding: "utf8", timeout: 5000 });
+  if (res?.status !== 0) return [];
+  return String(res.stdout || "").trim().split(/\s+/).filter(Boolean);
+}
+
+export function pruneReleases({
+  runtimeDir,
+  config,
+  log,
+  state = readState(runtimeDir),
+  releaseInUse = releaseProcessesUsing,
+}) {
   const releases = listReleases(runtimeDir);
   const activeSha = state.activeSha || readActiveRelease(runtimeDir)?.sha || null;
   const previousSha = state.previousSha || null;
@@ -674,11 +811,18 @@ export function pruneReleases({ runtimeDir, config, log, state = readState(runti
     previousSha,
     keepReleases: config.keepReleases,
   });
+  const removed = [];
   for (const release of removable) {
+    const pids = releaseInUse(release.dir);
+    if (pids.length) {
+      log(`keeping old release ${shortSha(release.sha)}: still referenced by pid(s) ${pids.join(",")}`);
+      continue;
+    }
     log(`pruning old release ${shortSha(release.sha)}`);
     removeWorktree(config.repo, release.dir, log);
+    removed.push(release.sha);
   }
-  return removable.map((release) => release.sha);
+  return removed;
 }
 
 export function cmdStatus({ runtimeDir, config, flags }) {

@@ -26,6 +26,12 @@ import { useListCache } from "@/hooks/useListCache";
 import { TeamsOverviewBoard } from "@/components/fleet/TeamsOverviewBoard";
 import { TeamsManagementView } from "@/components/fleet/TeamsManagementView";
 import { STATE_STYLES } from "@/components/fleet/stateStyles";
+import {
+  type FleetCadenceView,
+  cadenceFailReason,
+  cadenceOutcomeKey,
+  formatCadenceTrigger,
+} from "@/components/fleet/fleetCadence";
 import { objectUrl, parseFocus } from "@/lib/object-links";
 import { ObjectSummary } from "@/components/fleet/ObjectSummary";
 import { PublishTeamCardDialog } from "@/components/fleet/PublishTeamCardDialog";
@@ -159,6 +165,9 @@ interface FleetRow {
   state: "active" | "paused" | "archived";
   memberCount?: number;
   statusCounts?: Record<string, number>;
+  // Team duty cadence readout (us-yz-fleet-cadence-visible): next trigger +
+  // latest round outcome + consecutive-failure mark, folded server-side.
+  cadence?: FleetCadenceView | null;
   openDecisions?: number;
   // Row-level quick-edit fields (agent-teams-first-class 3.1, only-additive).
   defaultModel?: string | null;
@@ -204,6 +213,10 @@ interface FleetDetail {
   // (from, to, kind) — the canvas weighs edges by it.
   edgeTraffic?: { from: string; to: string; kind: string; turns: number; ok: number; failed: number }[];
   template?: { packId: string; instantiatedVersion: string | null; latestVersion: string; updateAvailable: boolean } | null;
+  // us-yz-workspace-lifecycle: archived workspaces carry an explicit notice.
+  archived?: boolean;
+  code?: string;
+  notice?: string;
 }
 
 // The published team card as the directory drew it (add-agent-team-directory).
@@ -311,13 +324,15 @@ function rememberFleet(id: string | null): void {
 }
 
 async function fetchFleets(): Promise<{ fleets?: FleetRow[] }> {
-  const r = await fetch("/api/fleets");
+  // us-yz-workspace-lifecycle: default list hides archived; the rail asks for
+  // the archived group explicitly so it can sit collapsed (and be restored).
+  const r = await fetch("/api/fleets?includeArchived=1");
   if (!r.ok) throw new Error(`list ${r.status}`);
   return r.json();
 }
 
 export function FleetsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // Cached list read (openspec: polish-web-surfaces, web-list-surfaces): the
   // list paints from cache on re-entry and revalidates in the background, so a
   // revisit never flashes「还没有集群」. The selection is remembered across
@@ -853,6 +868,23 @@ export function FleetsPage() {
     await refresh();
   };
 
+  // us-yz-workspace-lifecycle A2: restore an archived workspace back to paused
+  // (or active via the optional body). The server keeps all team/roster/run
+  // history; a successful call re-reads the list and cockpit.
+  const restoreFleet = async (id: string) => {
+    setError(null);
+    const r = await fetch(`/api/fleets/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    if (!r.ok) {
+      setError(fleetRunDomainError(await r.json().catch(() => ({})), `restore ${r.status}`));
+      return;
+    }
+    await refresh();
+  };
+
   // Management-face writes (agent-teams-management): per-row error contract —
   // an inline edit that fails reports in its row, never as a global error.
   const modelRoster = useChatStore((st) => st.models);
@@ -960,27 +992,68 @@ export function FleetsPage() {
   // never hidden by the default fold.
   const archivedShown = archivedOpen || selected?.state === "archived";
 
-  const fleetCard = (f: FleetRow) => (
-    <Button variant="bare"
-      key={f.id}
-      type="button"
-      data-testid={`fleet-card-${f.id}`}
-      onClick={() => openFleet(f.id)}
-      className={`mb-2 w-full rounded-md border p-3 text-left ${
-        f.id === selectedId ? "border-primary bg-primary/5" : "border-border hover:bg-muted"
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{f.name}</span>
-        <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${STATE_STYLES[f.state] ?? ""}`}>
-          {t(`fleets.state.${f.state}`)}
+  const fleetCard = (f: FleetRow) => {
+    const cadence = f.cadence ?? null;
+    const failing = cadence?.failing === true;
+    const nextTrigger = formatCadenceTrigger(cadence, i18n.language);
+    const outcomeKey = cadenceOutcomeKey(cadence);
+    const failReason = cadenceFailReason(cadence);
+    return (
+      <Button
+        variant="bare"
+        key={f.id}
+        type="button"
+        data-testid={`fleet-card-${f.id}`}
+        data-failing={failing ? "true" : undefined}
+        onClick={() => openFleet(f.id)}
+        className={`mb-2 w-full rounded-md border p-3 text-left ${
+          failing
+            ? "border-destructive bg-destructive/5 hover:bg-destructive/10"
+            : f.id === selectedId
+              ? "border-primary bg-primary/5"
+              : "border-border hover:bg-muted"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{f.name}</span>
+          <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${STATE_STYLES[f.state] ?? ""}`}>
+            {t(`fleets.state.${f.state}`)}
+          </span>
+        </div>
+        <span className="text-xs text-muted-foreground">
+          {t("fleets.membersCount", { count: f.memberCount ?? 0 })}
         </span>
-      </div>
-      <span className="text-xs text-muted-foreground">
-        {t("fleets.membersCount", { count: f.memberCount ?? 0 })}
-      </span>
-    </Button>
-  );
+        {cadence ? (
+          <span
+            className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground"
+            data-testid={`fleet-card-cadence-${f.id}`}
+          >
+            <span data-testid={`fleet-card-next-trigger-${f.id}`}>
+              {nextTrigger
+                ? t("fleets.cadenceView.nextTrigger", { time: nextTrigger })
+                : t("fleets.cadenceView.noNextTrigger")}
+            </span>
+            <span
+              data-testid={`fleet-card-last-round-${f.id}`}
+              className={cadence.lastRound?.outcome === "failed" ? "text-destructive" : undefined}
+            >
+              {t("fleets.cadenceView.lastRound", { outcome: t(`fleets.cadenceView.outcome.${outcomeKey}`) })}
+            </span>
+          </span>
+        ) : null}
+        {failing ? (
+          <span
+            className="mt-1 block truncate text-xs font-medium text-destructive"
+            data-testid={`fleet-card-failing-${f.id}`}
+          >
+            {failReason
+              ? t("fleets.cadenceView.failing", { count: cadence?.failureStreak ?? 0, reason: failReason })
+              : t("fleets.cadenceView.failingNoReason", { count: cadence?.failureStreak ?? 0 })}
+          </span>
+        ) : null}
+      </Button>
+    );
+  };
 
   // Hub context for the copilot dock (add-teams-hub-formation-board 3.1): the
   // dock (iframe, separate document) mirrors what the owner is looking at —
@@ -1309,6 +1382,24 @@ export function FleetsPage() {
                     ) : null}
                   </div>
                 </header>
+
+                {/* us-yz-workspace-lifecycle A1/A2: an archived workspace is
+                    readable (never a 404) with an explicit notice and a restore
+                    door back to the live list. */}
+                {detail.fleet.state === "archived" ? (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/60 p-3"
+                    data-testid="fleet-archived-notice"
+                    role="status"
+                  >
+                    <span className="text-sm" data-testid="fleet-archived-notice-text">
+                      {t("fleets.archivedNotice", { name: detail.fleet.name, defaultValue: detail.notice ?? "该 workspace 已归档（archived）" })}
+                    </span>
+                    <Button size="sm" variant="outline" data-testid="fleet-restore" onClick={() => void restoreFleet(selected.id)}>
+                      {t("fleets.ops.restore")}
+                    </Button>
+                  </div>
+                ) : null}
 
                 {/* Template birth banner: an all-paused fleet from a template awaits
                     the owner's explicit start (install never auto-runs, D3). */}

@@ -9,10 +9,13 @@ import {
   parseArgs,
   readActiveRelease,
   readReleaseMeta,
+  releaseProcessesUsing,
   resolveWebAsset,
   runtimeTrackingRef,
+  pruneWebBuildCache,
   selectReleasesToPrune,
   syncWrapperScripts,
+  webBuildCacheKey,
   updatePendingDebounce,
 } from "./facet-runtime.mjs";
 
@@ -202,4 +205,50 @@ test("materializeWebNodeModules links shared deps but points @platform/core into
     fs.realpathSync(path.join(release, "facet", "packages", "core")),
   );
   assert.equal(fs.realpathSync(path.join(target, "react")), fs.realpathSync(path.join(shared, "react")));
+});
+
+test("releaseProcessesUsing reports live pids referencing a release dir", () => {
+  const calls = [];
+  const fakePgrep = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    return { status: 0, stdout: "111\n222\n" };
+  };
+  assert.deepEqual(releaseProcessesUsing("/tmp/releases/abc", { pgrep: fakePgrep }), ["111", "222"]);
+  assert.deepEqual(calls[0], ["pgrep", "-f", "/tmp/releases/abc"]);
+  assert.deepEqual(releaseProcessesUsing("/tmp/releases/abc", { pgrep: () => ({ status: 1, stdout: "" }) }), []);
+});
+
+test("webBuildCacheKey ignores public/ but tracks frontend sources and deps lock", () => {
+  let srcOid = "src-a";
+  let pubOid = "pub-a";
+  const fakeGit = (repo, args) => {
+    assert.equal(args[0], "ls-tree");
+    return [`100644 blob ${srcOid}\tfacet/web/src/app.tsx`, `100644 blob ${pubOid}\tfacet/web/public/sprint.html`].join("\n");
+  };
+  const stat = () => ({ mtimeMs: 111 });
+  const config = { sharedWebNodeModules: "/deps/web" };
+  const a = webBuildCacheKey({ repo: "/repo", sha: "s1", config, gitFn: fakeGit, stat });
+  const b = webBuildCacheKey({ repo: "/repo", sha: "s1", config, gitFn: fakeGit, stat });
+  assert.equal(a, b);
+  pubOid = "pub-b";
+  const pubChanged = webBuildCacheKey({ repo: "/repo", sha: "s1", config, gitFn: fakeGit, stat });
+  assert.equal(a, pubChanged);
+  srcOid = "src-b";
+  const srcChanged = webBuildCacheKey({ repo: "/repo", sha: "s1", config, gitFn: fakeGit, stat });
+  assert.notEqual(a, srcChanged);
+  const depsChanged = webBuildCacheKey({ repo: "/repo", sha: "s1", config, gitFn: fakeGit, stat: () => ({ mtimeMs: 222 }) });
+  assert.notEqual(srcChanged, depsChanged);
+});
+
+test("pruneWebBuildCache keeps newest entries plus the pinned key", (t) => {
+  const root = tempDir(t);
+  for (const [name, mtime] of [["old", 1], ["mid", 2], ["new", 3], ["pinned", 0.5]]) {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "index.html"), name);
+    fs.utimesSync(dir, mtime, mtime);
+  }
+  const removed = pruneWebBuildCache(root, 2, "pinned");
+  assert.deepEqual(removed, ["old"]);
+  assert.deepEqual(fs.readdirSync(root).sort(), ["mid", "new", "pinned"]);
 });

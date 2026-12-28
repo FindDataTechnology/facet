@@ -106,6 +106,78 @@ function progressProbe(scenario) {
   return parsed.detail;
 }
 
+// 在线撤回的真跑探针：实现本体在兄弟仓 fd-sentiment（不触网、临时 SQLite），
+// 通过真实 MCP 工具面跑 score_document / revoke_score / list_scores / get_score。
+function revokeProbe(scenario) {
+  const repo = sentimentRepo();
+  const python = sentimentPython(repo);
+  const probeScript = path.join(ROOT, "scripts", "sentiment-revoke-probe.py");
+  const res = spawnSync(python, ["-B", probeScript, repo, scenario], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", FD_SENTIMENT_PG_URI: "" },
+  });
+  if (res.error) fail(`无法运行在线撤回探针：${res.error.message}`);
+  const raw = `${res.stderr ?? ""}\n${res.stdout ?? ""}`.trim();
+  const lines = String(res.stdout ?? "").trim().split("\n").filter(Boolean);
+  let parsed = null;
+  try { parsed = JSON.parse(lines[lines.length - 1]); } catch { /* 由下方报错 */ }
+  if (!parsed) fail(`在线撤回探针无 JSON 输出（exit ${res.status}）：${raw.slice(-600)}`);
+  if (res.status !== 0 || parsed.ok !== true) fail(`在线撤回探针失败（${scenario}）：${parsed.error || raw.slice(-600)}`);
+  if (parsed.scenario !== scenario) fail(`探针 scenario 不符：${parsed.scenario}`);
+  return parsed.detail;
+}
+
+// 整批导出的真跑探针：实现本体在兄弟仓 fd-sentiment（不触网、临时 SQLite），
+// 通过真实 MCP 工具面跑 score_batch / list_scores / get_task_status / export_score_batch。
+function exportProbe(scenario) {
+  const repo = sentimentRepo();
+  const python = sentimentPython(repo);
+  const probeScript = path.join(ROOT, "scripts", "sentiment-export-probe.py");
+  const res = spawnSync(python, ["-B", probeScript, repo, scenario], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", FD_SENTIMENT_PG_URI: "" },
+  });
+  if (res.error) fail(`无法运行整批导出探针：${res.error.message}`);
+  const raw = `${res.stderr ?? ""}\n${res.stdout ?? ""}`.trim();
+  const lines = String(res.stdout ?? "").trim().split("\n").filter(Boolean);
+  let parsed = null;
+  try { parsed = JSON.parse(lines[lines.length - 1]); } catch { /* 由下方报错 */ }
+  if (!parsed) fail(`整批导出探针无 JSON 输出（exit ${res.status}）：${raw.slice(-600)}`);
+  if (res.status !== 0 || parsed.ok !== true) fail(`整批导出探针失败（${scenario}）：${parsed.error || raw.slice(-600)}`);
+  if (parsed.scenario !== scenario) fail(`探针 scenario 不符：${parsed.scenario}`);
+  return parsed.detail;
+}
+
+// 语言覆盖的真跑探针：实现本体在兄弟仓 fd-sentiment（不触网、临时 SQLite），
+// 通过真实 MCP 工具面跑 current_prompt_version / score_batch / score_document / list_scores。
+function languageProbe(scenario) {
+  const repo = sentimentRepo();
+  const python = sentimentPython(repo);
+  const probeScript = path.join(ROOT, "scripts", "sentiment-language-probe.py");
+  const res = spawnSync(python, ["-B", probeScript, repo, scenario], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", FD_SENTIMENT_PG_URI: "" },
+  });
+  if (res.error) fail(`无法运行语言覆盖探针：${res.error.message}`);
+  const raw = `${res.stderr ?? ""}\n${res.stdout ?? ""}`.trim();
+  const lines = String(res.stdout ?? "").trim().split("\n").filter(Boolean);
+  let parsed = null;
+  try { parsed = JSON.parse(lines[lines.length - 1]); } catch { /* 由下方报错 */ }
+  if (!parsed) fail(`语言覆盖探针无 JSON 输出（exit ${res.status}）：${raw.slice(-600)}`);
+  if (res.status !== 0 || parsed.ok !== true) fail(`语言覆盖探针失败（${scenario}）：${parsed.error || raw.slice(-600)}`);
+  if (parsed.scenario !== scenario) fail(`探针 scenario 不符：${parsed.scenario}`);
+  return parsed.detail;
+}
+
 const CHECKS = {
   "us-ss-batch-score.acc-ss-batch-1": () => {
     const d = sentDesc();
@@ -165,6 +237,38 @@ const CHECKS = {
   "us-ss-batch-progress.acc-ss-prog-2": () => {
     if (!briefHas(/progress is recomputed from item states/)) fail("market-annotations get_task_status 未声明进度由条目状态重算");
     return progressProbe("acc-ss-prog-2");
+  },
+  "us-ss-economy-online-revoke.acc-ss-revoke-1": () => {
+    if (!briefHas(/include_revoked/)) fail("market-annotations 未声明 list_scores 默认隐藏已撤回记录与 include_revoked=true 回查");
+    if (!briefHas(/original_score/)) fail("market-annotations 未声明撤回保留原始分历史 original_score");
+    return revokeProbe("acc-ss-revoke-1");
+  },
+  "us-ss-economy-online-revoke.acc-ss-revoke-2": () => {
+    if (!briefHas(/revoked_at/)) fail("market-annotations 未声明 get_score 明示撤销态与撤回时间 revoked_at");
+    if (!briefHas(/never the old score as current/)) fail("market-annotations 未声明撤回后不把旧分当现行分返回");
+    return revokeProbe("acc-ss-revoke-2");
+  },
+  "us-ss-export.acc-ss-exp-1": () => {
+    if (!briefHas(/export_score_batch/)) fail("market-annotations 无 export_score_batch 注解（整批导出无可判对象）");
+    if (!briefHas(/text, score, source and batch_id/)) fail("market-annotations 未声明导出逐条含 text/score/source/batch_id");
+    return exportProbe("acc-ss-exp-1");
+  },
+  "us-ss-export.acc-ss-exp-2": () => {
+    if (!briefHas(/found=false/)) fail("market-annotations 未声明批次不存在返回 found=false");
+    if (!briefHas(/empty file/)) fail("market-annotations 未声明不产出空文件冒充成功");
+    return exportProbe("acc-ss-exp-2");
+  },
+  "us-ss-language-coverage.acc-ss-lang-1": () => {
+    if (!briefHas(/language_coverage/)) fail("market-annotations 未声明评分结果的语言覆盖标注 language_coverage");
+    if (!briefHas(/mixed_quality/)) fail("market-annotations 未声明混排低质 mixed_quality 明示");
+    if (!briefHas(/score=null \(never 0\)/)) fail("market-annotations 未声明不覆盖条目 score=null（而非 0 分）");
+    return languageProbe("acc-ss-lang-1");
+  },
+  "us-ss-language-coverage.acc-ss-lang-2": () => {
+    if (!briefHas(/language_not_covered/)) fail("market-annotations 未声明不覆盖语言的拒绝错误 language_not_covered");
+    if (!briefHas(/supported_range/)) fail("market-annotations 未声明批次级拒绝说明支持范围 supported_range");
+    if (!briefHas(/all-English batch/)) fail("market-annotations 未声明全英文批次级明示拒绝");
+    return languageProbe("acc-ss-lang-2");
   },
 };
 const check = CHECKS[`${story}.${scenario}`];

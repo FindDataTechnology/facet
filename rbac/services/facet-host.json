@@ -2,7 +2,7 @@
   "schema": "rbac-service/v1",
   "service": "facet-host",
   "title": "Facet / 壹座宿主 API（/api/* 写路由自动收编）",
-  "description": "宿主 facet/platform 的 /api/* 业务面：411 条写 + 431 条读（写路由不含 /api/rbac 控制面与已手写映射的 acp-chat/packs，读路由含 /api/* 只读路径）；由 scripts/rbac-host-wire-gen.mjs 从源码路由确定生成，资源为 api:facet-host/<action>。",
+  "description": "宿主 facet/platform 的 /api/* 业务面：429 条写 + 457 条读（写路由不含 /api/rbac 控制面与已手写映射的 acp-chat/packs，读路由含 /api/* 只读路径）；由 scripts/rbac-host-wire-gen.mjs 从源码路由确定生成，资源为 api:facet-host/<action>。",
   "domain": "facet",
   "kind": "internal",
   "owner": "platform",
@@ -834,6 +834,34 @@
       "kind": "read",
       "method": "GET",
       "path": "/api/capability-domain-teams/{id}"
+    },
+    {
+      "name": "capability-domain-teams-id-changes",
+      "title": "GET /api/capability-domain-teams/{id}/changes",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/capability-domain-teams/{id}/changes"
+    },
+    {
+      "name": "capability-domain-teams-id-members",
+      "title": "POST /api/capability-domain-teams/{id}/members",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/capability-domain-teams/{id}/members"
+    },
+    {
+      "name": "capability-domain-teams-id-membe-bc9994",
+      "title": "DELETE /api/capability-domain-teams/{id}/members/{memberId}",
+      "kind": "delete",
+      "method": "DELETE",
+      "path": "/api/capability-domain-teams/{id}/members/{memberId}"
+    },
+    {
+      "name": "capability-domain-teams-id-membe-a119f8",
+      "title": "PATCH /api/capability-domain-teams/{id}/members/{memberId}",
+      "kind": "update",
+      "method": "PATCH",
+      "path": "/api/capability-domain-teams/{id}/members/{memberId}"
     },
     {
       "name": "capability-domain-teams-id-start",
@@ -2236,6 +2264,27 @@
       "path": "/api/fleets/{id}/assign"
     },
     {
+      "name": "fleets-id-audit",
+      "title": "GET /api/fleets/{id}/audit",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/audit"
+    },
+    {
+      "name": "fleets-id-audit-log",
+      "title": "GET /api/fleets/{id}/audit-log",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/audit-log"
+    },
+    {
+      "name": "fleets-id-audit-trail",
+      "title": "GET /api/fleets/{id}/audit-trail",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/audit-trail"
+    },
+    {
       "name": "fleets-id-build-snapshot",
       "title": "GET /api/fleets/{id}/build-snapshot",
       "kind": "read",
@@ -2502,6 +2551,27 @@
       "path": "/api/fleets/{id}/iterations/propose"
     },
     {
+      "name": "fleets-id-member-roles",
+      "title": "GET /api/fleets/{id}/member-roles",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/member-roles"
+    },
+    {
+      "name": "fleets-id-member-roles-email-delete",
+      "title": "DELETE /api/fleets/{id}/member-roles/{email}",
+      "kind": "delete",
+      "method": "DELETE",
+      "path": "/api/fleets/{id}/member-roles/{email}"
+    },
+    {
+      "name": "fleets-id-member-roles-email-put",
+      "title": "PUT /api/fleets/{id}/member-roles/{email}",
+      "kind": "update",
+      "method": "PUT",
+      "path": "/api/fleets/{id}/member-roles/{email}"
+    },
+    {
       "name": "fleets-id-members",
       "title": "POST /api/fleets/{id}/members",
       "kind": "create",
@@ -2556,6 +2626,20 @@
       "kind": "read",
       "method": "GET",
       "path": "/api/fleets/{id}/members/{memberId}/role/versions"
+    },
+    {
+      "name": "fleets-id-members-mid-audit",
+      "title": "GET /api/fleets/{id}/members/{mid}/audit",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/members/{mid}/audit"
+    },
+    {
+      "name": "fleets-id-members-mid-audit-trail",
+      "title": "GET /api/fleets/{id}/members/{mid}/audit-trail",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/members/{mid}/audit-trail"
     },
     {
       "name": "fleets-id-members-mid-pause",
@@ -2663,6 +2747,13 @@
       "path": "/api/fleets/{id}/promote"
     },
     {
+      "name": "fleets-id-restore",
+      "title": "POST /api/fleets/{id}/restore",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/fleets/{id}/restore"
+    },
+    {
       "name": "fleets-id-roles",
       "title": "GET /api/fleets/{id}/roles",
       "kind": "read",
@@ -2745,6 +2836,34 @@
       "kind": "create",
       "method": "POST",
       "path": "/api/fleets/{id}/upgrade-template"
+    },
+    {
+      "name": "fleets-id-usage",
+      "title": "GET /api/fleets/{id}/usage",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/usage"
+    },
+    {
+      "name": "fleets-id-usage-details",
+      "title": "GET /api/fleets/{id}/usage/details",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/usage/details"
+    },
+    {
+      "name": "fleets-id-usage-settlement",
+      "title": "GET /api/fleets/{id}/usage/settlement",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/usage/settlement"
+    },
+    {
+      "name": "fleets-id-usage-summary",
+      "title": "GET /api/fleets/{id}/usage/summary",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/fleets/{id}/usage/summary"
     },
     {
       "name": "fleets-id-views-audience",
@@ -2871,6 +2990,13 @@
       "kind": "create",
       "method": "POST",
       "path": "/api/fleets/from-template"
+    },
+    {
+      "name": "fleets-import",
+      "title": "POST /api/fleets/import",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/fleets/import"
     },
     {
       "name": "fleets-knowledge-profile-get",
@@ -3748,6 +3874,20 @@
       "path": "/api/legal-text/search"
     },
     {
+      "name": "legal-text-similar-cases-get",
+      "title": "GET /api/legal-text/similar-cases",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/legal-text/similar-cases"
+    },
+    {
+      "name": "legal-text-similar-cases-post",
+      "title": "POST /api/legal-text/similar-cases",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/legal-text/similar-cases"
+    },
+    {
       "name": "library-semantic-rung-get",
       "title": "GET /api/library/semantic-rung",
       "kind": "read",
@@ -4327,6 +4467,13 @@
       "kind": "create",
       "method": "POST",
       "path": "/api/onboarding/provision"
+    },
+    {
+      "name": "onboarding-role-workspace",
+      "title": "POST /api/onboarding/role-workspace",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/onboarding/role-workspace"
     },
     {
       "name": "onboarding-stage",
@@ -5393,6 +5540,13 @@
       "path": "/api/tide/evidence-mappings"
     },
     {
+      "name": "tide-observation",
+      "title": "GET /api/tide/observation",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/tide/observation"
+    },
+    {
       "name": "tide-overview",
       "title": "GET /api/tide/overview",
       "kind": "read",
@@ -5447,6 +5601,13 @@
       "kind": "read",
       "method": "GET",
       "path": "/api/tide/slots"
+    },
+    {
+      "name": "tide-sprint",
+      "title": "GET /api/tide/sprint",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/tide/sprint"
     },
     {
       "name": "tide-stories",
@@ -5545,6 +5706,90 @@
       "kind": "update",
       "method": "PUT",
       "path": "/api/users/me/model"
+    },
+    {
+      "name": "v1-pipeline-generate",
+      "title": "POST /api/v1/pipeline/generate",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/v1/pipeline/generate"
+    },
+    {
+      "name": "v1-pipeline-generate-billing",
+      "title": "GET /api/v1/pipeline/generate/billing",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/v1/pipeline/generate/billing"
+    },
+    {
+      "name": "v1-pipeline-generate-capabilities",
+      "title": "GET /api/v1/pipeline/generate/capabilities",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/v1/pipeline/generate/capabilities"
+    },
+    {
+      "name": "v1-pipeline-generate-jobs",
+      "title": "GET /api/v1/pipeline/generate/jobs",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/v1/pipeline/generate/jobs"
+    },
+    {
+      "name": "v1-pipeline-generate-jobs-job-id",
+      "title": "GET /api/v1/pipeline/generate/jobs/{jobId}",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/v1/pipeline/generate/jobs/{jobId}"
+    },
+    {
+      "name": "v1-pipeline-generate-jobs-job-id-asset",
+      "title": "GET /api/v1/pipeline/generate/jobs/{jobId}/asset",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/v1/pipeline/generate/jobs/{jobId}/asset"
+    },
+    {
+      "name": "v1-pipeline-generate-jobs-job-id-5ee314",
+      "title": "POST /api/v1/pipeline/generate/jobs/{jobId}/complete",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/v1/pipeline/generate/jobs/{jobId}/complete"
+    },
+    {
+      "name": "v1-pipeline-generate-jobs-job-id-fail",
+      "title": "POST /api/v1/pipeline/generate/jobs/{jobId}/fail",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/v1/pipeline/generate/jobs/{jobId}/fail"
+    },
+    {
+      "name": "video-creation-assets-batches-get",
+      "title": "GET /api/video-creation/assets/batches",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/video-creation/assets/batches"
+    },
+    {
+      "name": "video-creation-assets-batches-post",
+      "title": "POST /api/video-creation/assets/batches",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/video-creation/assets/batches"
+    },
+    {
+      "name": "video-creation-assets-batches-batch-id",
+      "title": "GET /api/video-creation/assets/batches/{batchId}",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/video-creation/assets/batches/{batchId}"
+    },
+    {
+      "name": "video-creation-assets-download",
+      "title": "GET /api/video-creation/assets/download",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/video-creation/assets/download"
     },
     {
       "name": "voice-captures-get",
@@ -5834,6 +6079,55 @@
       "path": "/api/work-narratives/sync"
     },
     {
+      "name": "workspaces-get",
+      "title": "GET /api/workspaces",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/workspaces"
+    },
+    {
+      "name": "workspaces-post",
+      "title": "POST /api/workspaces",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/workspaces"
+    },
+    {
+      "name": "workspaces-id",
+      "title": "GET /api/workspaces/{id}",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/workspaces/{id}"
+    },
+    {
+      "name": "workspaces-id-invites-get",
+      "title": "GET /api/workspaces/{id}/invites",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/workspaces/{id}/invites"
+    },
+    {
+      "name": "workspaces-id-invites-post",
+      "title": "POST /api/workspaces/{id}/invites",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/workspaces/{id}/invites"
+    },
+    {
+      "name": "workspaces-id-invites-invite-id-accept",
+      "title": "POST /api/workspaces/{id}/invites/{inviteId}/accept",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/workspaces/{id}/invites/{inviteId}/accept"
+    },
+    {
+      "name": "workspaces-id-invites-invite-id-revoke",
+      "title": "POST /api/workspaces/{id}/invites/{inviteId}/revoke",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/workspaces/{id}/invites/{inviteId}/revoke"
+    },
+    {
       "name": "workspaces-hosted",
       "title": "POST /api/workspaces/hosted",
       "kind": "create",
@@ -5867,6 +6161,20 @@
       "kind": "read",
       "method": "GET",
       "path": "/api/workspaces/hosted/{id}/status"
+    },
+    {
+      "name": "workspaces-invite-requests-get",
+      "title": "GET /api/workspaces/invite-requests",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/workspaces/invite-requests"
+    },
+    {
+      "name": "workspaces-invite-requests-post",
+      "title": "POST /api/workspaces/invite-requests",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/workspaces/invite-requests"
     },
     {
       "name": "zhiyu-im-bridge-bots-bot-id-outbox",
@@ -5983,6 +6291,7 @@
         "browser-evidence",
         "capability-domain-teams-get",
         "capability-domain-teams-id",
+        "capability-domain-teams-id-changes",
         "capability-domain-teams-domains",
         "capability-loop",
         "catalog",
@@ -6081,6 +6390,9 @@
         "fleet-bridge-stream",
         "fleets-get",
         "fleets-id-get",
+        "fleets-id-audit",
+        "fleets-id-audit-log",
+        "fleets-id-audit-trail",
         "fleets-id-build-snapshot",
         "fleets-id-build-snapshots",
         "fleets-id-cadence",
@@ -6097,8 +6409,11 @@
         "fleets-id-interaction-traces-export-get",
         "fleets-id-interaction-traces-exp-e3d2f3",
         "fleets-id-iterations",
+        "fleets-id-member-roles",
         "fleets-id-members-member-id-role-0f4357",
         "fleets-id-members-member-id-role-01783f",
+        "fleets-id-members-mid-audit",
+        "fleets-id-members-mid-audit-trail",
         "fleets-id-members-mid-rbac-get",
         "fleets-id-members-mid-rbac-decisions",
         "fleets-id-members-mid-reports",
@@ -6112,6 +6427,10 @@
         "fleets-id-stream",
         "fleets-id-tasks",
         "fleets-id-turns",
+        "fleets-id-usage",
+        "fleets-id-usage-details",
+        "fleets-id-usage-settlement",
+        "fleets-id-usage-summary",
         "fleets-id-views-audience",
         "fleets-by-slug-slug-console",
         "fleets-by-source",
@@ -6194,6 +6513,7 @@
         "legal-text-documents-stable-id",
         "legal-text-documents-stable-id-p-5967cf",
         "legal-text-search-get",
+        "legal-text-similar-cases-get",
         "library-semantic-rung-get",
         "lines-line-connection-get",
         "lines-line-mint-callback",
@@ -6319,12 +6639,14 @@
         "tide-evidence-bundle",
         "tide-evidence-bundles",
         "tide-evidence-mappings",
+        "tide-observation",
         "tide-overview",
         "tide-pool-policy-get",
         "tide-retro",
         "tide-role-prefs-get",
         "tide-runtime",
         "tide-slots",
+        "tide-sprint",
         "tide-stories",
         "tide-tasks",
         "toolkits",
@@ -6333,6 +6655,14 @@
         "tuning-verdicts",
         "users-me-bindings",
         "users-me-export",
+        "v1-pipeline-generate-billing",
+        "v1-pipeline-generate-capabilities",
+        "v1-pipeline-generate-jobs",
+        "v1-pipeline-generate-jobs-job-id",
+        "v1-pipeline-generate-jobs-job-id-asset",
+        "video-creation-assets-batches-get",
+        "video-creation-assets-batches-batch-id",
+        "video-creation-assets-download",
         "voice-captures-get",
         "voice-captures-id",
         "voice-captures-id-attributions",
@@ -6350,7 +6680,11 @@
         "work-narratives-id-export",
         "work-narratives-digest-md",
         "work-narratives-projection",
+        "workspaces-get",
+        "workspaces-id",
+        "workspaces-id-invites-get",
         "workspaces-hosted-id-status",
+        "workspaces-invite-requests-get",
         "zhiyu-im-bridge-bots-bot-id-outbox",
         "zhiyu-im-bridge-bots-bot-id-room-get",
         "zhiyu-im-bridge-metrics"
@@ -6476,6 +6810,10 @@
         "capability-domain-teams-get",
         "capability-domain-teams-post",
         "capability-domain-teams-id",
+        "capability-domain-teams-id-changes",
+        "capability-domain-teams-id-members",
+        "capability-domain-teams-id-membe-bc9994",
+        "capability-domain-teams-id-membe-a119f8",
         "capability-domain-teams-id-start",
         "capability-domain-teams-domains",
         "capability-loop",
@@ -6676,6 +7014,9 @@
         "fleets-id-get",
         "fleets-id-patch",
         "fleets-id-assign",
+        "fleets-id-audit",
+        "fleets-id-audit-log",
+        "fleets-id-audit-trail",
         "fleets-id-build-snapshot",
         "fleets-id-build-snapshots",
         "fleets-id-cadence",
@@ -6714,6 +7055,9 @@
         "fleets-id-iterations",
         "fleets-id-iterations-it-id-retry",
         "fleets-id-iterations-propose",
+        "fleets-id-member-roles",
+        "fleets-id-member-roles-email-delete",
+        "fleets-id-member-roles-email-put",
         "fleets-id-members",
         "fleets-id-members-member-id-delete",
         "fleets-id-members-member-id-patch",
@@ -6722,6 +7066,8 @@
         "fleets-id-members-member-id-role-clone",
         "fleets-id-members-member-id-role-0f4357",
         "fleets-id-members-member-id-role-01783f",
+        "fleets-id-members-mid-audit",
+        "fleets-id-members-mid-audit-trail",
         "fleets-id-members-mid-pause",
         "fleets-id-members-mid-rbac-delete",
         "fleets-id-members-mid-rbac-get",
@@ -6737,6 +7083,7 @@
         "fleets-id-precedent-candidates-post",
         "fleets-id-precedent-candidates-c-0a12ff",
         "fleets-id-promote",
+        "fleets-id-restore",
         "fleets-id-roles",
         "fleets-id-runs",
         "fleets-id-runs-run-id",
@@ -6749,6 +7096,10 @@
         "fleets-id-tasks-task-id-cancel",
         "fleets-id-turns",
         "fleets-id-upgrade-template",
+        "fleets-id-usage",
+        "fleets-id-usage-details",
+        "fleets-id-usage-settlement",
+        "fleets-id-usage-summary",
         "fleets-id-views-audience",
         "fleets-id-wave-dispatch",
         "fleets-auditor-verdict",
@@ -6767,6 +7118,7 @@
         "fleets-escalate",
         "fleets-from-pack",
         "fleets-from-template",
+        "fleets-import",
         "fleets-knowledge-profile-get",
         "fleets-knowledge-profile-put",
         "fleets-overview",
@@ -6892,6 +7244,8 @@
         "legal-text-documents-stable-id-p-5967cf",
         "legal-text-search-get",
         "legal-text-search-post",
+        "legal-text-similar-cases-get",
+        "legal-text-similar-cases-post",
         "library-semantic-rung-get",
         "library-semantic-rung-put",
         "lines-line-connection-delete",
@@ -6975,6 +7329,7 @@
         "onboarding-migrate",
         "onboarding-profile",
         "onboarding-provision",
+        "onboarding-role-workspace",
         "onboarding-stage",
         "ops-mcp-declaration-drift",
         "ops-pack-usage",
@@ -7127,6 +7482,7 @@
         "tide-evidence-bundle",
         "tide-evidence-bundles",
         "tide-evidence-mappings",
+        "tide-observation",
         "tide-overview",
         "tide-pool-policy-get",
         "tide-pool-policy-put",
@@ -7135,6 +7491,7 @@
         "tide-role-prefs-put",
         "tide-runtime",
         "tide-slots",
+        "tide-sprint",
         "tide-stories",
         "tide-tasks",
         "toolkits",
@@ -7149,6 +7506,18 @@
         "users-me-export",
         "users-me-mcp-name-enable",
         "users-me-model",
+        "v1-pipeline-generate",
+        "v1-pipeline-generate-billing",
+        "v1-pipeline-generate-capabilities",
+        "v1-pipeline-generate-jobs",
+        "v1-pipeline-generate-jobs-job-id",
+        "v1-pipeline-generate-jobs-job-id-asset",
+        "v1-pipeline-generate-jobs-job-id-5ee314",
+        "v1-pipeline-generate-jobs-job-id-fail",
+        "video-creation-assets-batches-get",
+        "video-creation-assets-batches-post",
+        "video-creation-assets-batches-batch-id",
+        "video-creation-assets-download",
         "voice-captures-get",
         "voice-captures-post",
         "voice-captures-id",
@@ -7190,11 +7559,20 @@
         "work-narratives-digest-md",
         "work-narratives-projection",
         "work-narratives-sync",
+        "workspaces-get",
+        "workspaces-post",
+        "workspaces-id",
+        "workspaces-id-invites-get",
+        "workspaces-id-invites-post",
+        "workspaces-id-invites-invite-id-accept",
+        "workspaces-id-invites-invite-id-revoke",
         "workspaces-hosted",
         "workspaces-hosted-id-claim",
         "workspaces-hosted-id-release",
         "workspaces-hosted-id-renew",
         "workspaces-hosted-id-status",
+        "workspaces-invite-requests-get",
+        "workspaces-invite-requests-post",
         "zhiyu-im-bridge-bots-bot-id-outbox",
         "zhiyu-im-bridge-bots-bot-id-outb-09501e",
         "zhiyu-im-bridge-bots-bot-id-outb-3dc066",

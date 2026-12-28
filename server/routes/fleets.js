@@ -28,6 +28,7 @@ import {
 } from "../../lib/team-interaction-trace.js";
 import { createExplicitInteractionTrace } from "../team-interaction-trace.js";
 import { groupFailures, fallbackGap, diagnoseFailure } from "../../lib/failure-diagnosis.js";
+import { buildFleetCadenceView } from "../../lib/fleet-cadence-view.js";
 import { repairDraft } from "../../lib/fleet-ops-manager.js";
 import * as cron from "../../cron.js";
 import * as catalog from "../../catalog.js";
@@ -36,12 +37,14 @@ import { rosterPresetId, readFleetPluginRows } from "../../dsh-profile.js";
 import { materializeFleetPlugins, declaredPluginsForFleet, composeFleetPluginView } from "../fleet-plugins.js";
 import { resolveDispatchTarget } from "../../server/fleet-chat-context.js";
 import { contextPressureFace } from "../context-pressure.js";
+import { resolveUsagePeriod, buildUsageSummary } from "../fleet-usage-settlement.js";
 import { targetRunnable } from "../fleet-target-runnable.js";
 import { getClusterDatabase } from "./clusters-db.js";
 import {
   getFleetDatabase,
   FLEET_STATES,
   MEMBER_TARGET_KINDS,
+  WORKSPACE_MEMBER_ROLES,
   isPersonaBackedTargetKind,
   isAttributableTargetKind,
   LOCKED_BY_DEFAULT_CATEGORIES,
@@ -193,7 +196,7 @@ import { memoryRefClientFor, memoryRefSlug } from "../memory-refs.js";
 import * as engine from "../../task-engine.js";
 import { exportFleetToTemplate, buildPromotionContent, normalizeFleetWorkspace, castWorkspaceUpdate } from "../fleet-template.js";
 import { createConfigChangeProposal, runIterationCast, retryIterationCast } from "../fleet-iteration.js";
-import { provisionFleetFromTemplate, upgradeFleetFromTemplate } from "../fleet-provisioner.js";
+import { provisionFleetFromTemplate, upgradeFleetFromTemplate, importFleetFromTemplate } from "../fleet-provisioner.js";
 import { captureTeamBuildSnapshot } from "../team-build-snapshot.js";
 import { validateTeamBuildSnapshot } from "../../lib/team-build-snapshot.js";
 import { fleetBindingHealth } from "../../lib/fleet-binding-health.js";
@@ -667,6 +670,7 @@ function memberView(db, fleet, member, tasks, { now = Date.now(), resolver = res
           status: lastTurn.status,
           errorKind: lastTurn.errorKind,
           error: lastTurn.error,
+          startedAt: lastTurn.startedAt,
           endedAt: lastTurn.endedAt,
           sessionId: lastTurn.sessionId,
           // Timeout/degrade attribution (fix-fleet-turn-attribution): the
@@ -988,6 +992,10 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   const SERVICE_WRITE_MATCHERS = [
     (req) => req.method === "POST" && /^\/[^/]+\/decisions\/[^/]+\/(approve|reject|reopen|amend)$/.test(req.path),
     (req) => req.method === "POST" && /^\/[^/]+\/start$/.test(req.path),
+    // Workspace restore (us-yz-workspace-lifecycle): archived → paused/active
+    // over the same controlled service channel the facet already uses for
+    // archive/delete. Owner match is still enforced by requireFleetOperator.
+    (req) => req.method === "POST" && /^\/[^/]+\/restore$/.test(req.path),
     (req) =>
       req.method === "PATCH" &&
       /^\/[^/]+$/.test(req.path) &&
@@ -1165,6 +1173,108 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
     }
     return { user, fleet };
   };
+
+  // ── Workspace member roles (yizuo us-yz-member-roles) ─────────────────────
+  //
+  // A team workspace's human collaborators carry one of two roles:
+  //   · viewer   — may read the workspace but never trigger a run or change
+  //                the roster (403 + workspace_viewer_read_only, state stays);
+  //   · operator — may trigger runs and edit composition, same as the owner.
+  // The owner is implicit (ownerEmail); a cell admin keeps the existing cell
+  // rule. Roles are read from the database on EVERY request so an assignment
+  // or removal takes effect on the very next call — no cached policy.
+  const WORKSPACE_ROLE_RANK = { viewer: 0, operator: 1 };
+  const normalizeWorkspaceEmail = (email) => String(email ?? "").trim().toLowerCase();
+
+  const workspaceMemberRoleFor = (db, fleet, email) => {
+    if (!fleet) return null;
+    const normalized = normalizeWorkspaceEmail(email);
+    if (!normalized) return null;
+    if (normalizeWorkspaceEmail(fleet.ownerEmail) === normalized) return "owner";
+    try {
+      return db.getFleetMemberRole?.(fleet.id, normalized)?.role ?? null;
+    } catch {
+      return null; // unreadable role table → fail closed (no role)
+    }
+  };
+
+  const requireWorkspaceRole = (minRole) => (req, res) => {
+    const svc = serviceOwnerFor(req);
+    const user = svc ? { email: svc, groups: [] } : resolveUser(req);
+    if (!user) {
+      res.status(401).json({ error: "Authentication required" });
+      return null;
+    }
+    const db = getFleetDatabase();
+    const fleet = db.getFleet(req.params.id);
+    if (!fleet) {
+      res.status(404).json({ error: "Fleet not found" });
+      return null;
+    }
+    const role = workspaceMemberRoleFor(db, fleet, user.email);
+    const isAdmin = !svc && ctx?.isAdminUser?.(user) === true;
+    if (role === "owner" || isAdmin) {
+      return { user, fleet, role: role === "owner" ? "owner" : "admin", asAdmin: role !== "owner" };
+    }
+    if (!role) {
+      res.status(403).json({ error: "Not your fleet" });
+      return null;
+    }
+    if (WORKSPACE_ROLE_RANK[role] < WORKSPACE_ROLE_RANK[minRole]) {
+      res.status(403).json({
+        error: "viewer role is read-only — cannot trigger runs or change the team roster",
+        code: "workspace_viewer_read_only",
+        role,
+        requiredRole: minRole,
+      });
+      return null;
+    }
+    return { user, fleet, role };
+  };
+  // Read face: owner, admin, operator and viewer.
+  const requireWorkspaceReader = (req, res) => requireWorkspaceRole("viewer")(req, res);
+  // Run triggers and roster/composition writes: owner, admin and operator;
+  // viewer is refused 403 before any state is touched.
+  const requireWorkspaceOperator = (req, res) => requireWorkspaceRole("operator")(req, res);
+  // Role management itself belongs to the owner (or a cell admin) only — an
+  // operator cannot promote itself or demote another member.
+  const requireWorkspaceOwner = (req, res) => {
+    const svc = serviceOwnerFor(req);
+    const user = svc ? { email: svc, groups: [] } : resolveUser(req);
+    if (!user) {
+      res.status(401).json({ error: "Authentication required" });
+      return null;
+    }
+    const fleet = getFleetDatabase().getFleet(req.params.id);
+    if (!fleet) {
+      res.status(404).json({ error: "Fleet not found" });
+      return null;
+    }
+    const isOwner = normalizeWorkspaceEmail(fleet.ownerEmail) === normalizeWorkspaceEmail(user.email);
+    const isAdmin = !svc && ctx?.isAdminUser?.(user) === true;
+    if (!isOwner && !isAdmin) {
+      res.status(403).json({
+        error: "only the workspace owner may manage member roles",
+        code: "workspace_owner_required",
+      });
+      return null;
+    }
+    return { user, fleet, asAdmin: !isOwner };
+  };
+
+  // us-yz-workspace-lifecycle: an archived workspace answers with an explicit
+  // "已归档" notice on every member-facing read (never a bare 404) and points at
+  // the restore door. Adding fields (rather than replacing the payload) keeps
+  // archived history readable for inspection while the notice is unmistakable.
+  const archivedNoticeFields = (fleet) =>
+    fleet?.state === "archived"
+      ? {
+          archived: true,
+          code: "workspace_archived",
+          notice: `该 workspace 已归档（archived）：${fleet.name ?? fleet.id}`,
+          restore: { method: "POST", path: `/api/fleets/${fleet.id}/restore` },
+        }
+      : {};
 
   // Same owner rule as requireOwnedFleet, for routes that carry the fleet id in
   // the query/body instead of the path (delegation/knowledge/readiness).
@@ -1422,7 +1532,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // Report timeline page for the detail drawer (owner-gated like the fleet).
   router.get("/:id/members/:mid/reports", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const member = db.getMember(req.params.mid);
@@ -1439,6 +1549,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       res.json({
         reports: page,
         nextBefore: rows.length > limit ? page[page.length - 1].at : null,
+        ...archivedNoticeFields(owned.fleet),
       });
     } catch (err) {
       console.error("[fleets] reports timeline error:", err.message);
@@ -1478,7 +1589,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // report timeline (nextBefore = last row's id).
   router.get("/:id/members/:mid/turns", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const member = db.getMember(req.params.mid);
@@ -1500,6 +1611,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
           diagnosis: diagnoseFailure(t, { budgets: budgetRowsFor(ctx), member }),
         })),
         nextBefore: rows.length > limit ? page[page.length - 1].id : null,
+        ...archivedNoticeFields(owned.fleet),
       });
     } catch (err) {
       console.error("[fleets] turn timeline error:", err.message);
@@ -1511,7 +1623,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // read verbs and O3's both-sides dispatch events will consume.
   router.get("/:id/turns", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const status = req.query.status ?? null;
       const source = req.query.source ?? null;
@@ -1532,6 +1644,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
           ...turnTimelineEntry(t),
           diagnosis: diagnoseFailure(t, { budgets, member: membersById[t.memberId] ?? null }),
         })),
+        ...archivedNoticeFields(owned.fleet),
       });
     } catch (err) {
       console.error("[fleets] fleet turns error:", err.message);
@@ -1550,7 +1663,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // 这种矛盾没有人能判——而它恰恰是本 change 2026-11-10 那次误判的形状。
   router.get("/:id/context-pressure", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const over = req.query.over === "1" || req.query.over === "true";
       const db = getFleetDatabase();
@@ -1614,7 +1727,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.get("/:id/runs", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const status = req.query.status ?? null;
       const source = req.query.source ?? null;
@@ -1640,7 +1753,11 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       const memberTitles = new Map(db.listMembers(owned.fleet.id).map((m) => [m.id, m.title]));
       // One grouped query for the whole page — never one per run.
       const costs = db.runCosts(owned.fleet.id, { sinceMs: Number.isFinite(since) ? since : 0 });
-      res.json({ total, runs: runs.map((r) => runListEntry(r, memberTitles, costs.get(r.runId) ?? null)) });
+      res.json({
+        total,
+        runs: runs.map((r) => runListEntry(r, memberTitles, costs.get(r.runId) ?? null)),
+        ...archivedNoticeFields(owned.fleet),
+      });
     } catch (err) {
       console.error("[fleets] runs list error:", err.message);
       res.status(500).json(publicError(err));
@@ -1649,7 +1766,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.get("/:id/runs/:runId", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const run = db.getRun(req.params.runId);
@@ -1682,6 +1799,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       res.json({
         run: runListEntry(run, memberTitles, db.runCost(run.runId)),
         turns: db.listRunTurns(run.runId).map((e) => ({ ...runTurnEntry(e), ...artifactRefsFor(e) })),
+        ...archivedNoticeFields(owned.fleet),
       });
     } catch (err) {
       console.error("[fleets] run detail error:", err.message);
@@ -1698,7 +1816,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // render it. Owner-gated by the same requireOwnedFleet as every run read.
   router.get("/:id/runs/:runId/workbench", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const run = db.getRun(req.params.runId);
@@ -1769,7 +1887,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // answers with the stored reason instead of rewinding the first one.
   router.post("/:id/runs/:runId/cancel", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const run = db.getRun(req.params.runId);
@@ -1839,7 +1957,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.post("/:id/orchestration/draft", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const subset = cockpitDraftSubsetError(req.body);
       if (subset) return res.status(400).json({ error: subset });
@@ -1852,7 +1970,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.post("/:id/orchestration/apply", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const subset = cockpitDraftSubsetError(req.body);
       if (subset) return res.status(400).json({ error: subset });
@@ -2156,6 +2274,15 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
             // the pack this fleet was cast from. Missing packId → never merged.
             sourcePackId: fleet.sourceTemplate?.packId ?? fleet.sourcePackId ?? null,
             counts: { ...counts, total: members.length },
+            // Team duty cadence (us-yz-fleet-cadence-visible): same fold as the
+            // roster list — the overview board reads next trigger + last round
+            // outcome off this row instead of a per-team round-trip.
+            cadence: buildFleetCadenceView({
+              fleet,
+              members,
+              tasks,
+              fleetStreak: db.fleetFailureStreak?.(fleet.id) ?? null,
+            }),
             // Binding health (D8 ③): a template pack whose MCP reference bound to
             // nothing still installs and still reads green everywhere else —
             // surface the dead reference here so the fleet face can say WHICH one
@@ -2329,6 +2456,14 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
           state: fleet.state,
           sourceTemplate: fleet.sourceTemplate ?? null,
           counts: { ...counts, total: members.length },
+          // Team duty cadence (us-yz-fleet-cadence-visible): same fold as the
+          // roster list, so the owner board shows next trigger + last round.
+          cadence: buildFleetCadenceView({
+            fleet,
+            members,
+            tasks,
+            fleetStreak: db.fleetFailureStreak?.(fleet.id) ?? null,
+          }),
           // 告警入口的两个聚合 — 坞面行直达对应面 (decisions / failing)。
           openDecisions,
           topDecisionId,
@@ -2369,7 +2504,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // 花销读数(a) — 单集群的回合/token 事实投影 (fleet-owner-surface C)。
   router.get("/:id/spend", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       res.json({ fleetId: owned.fleet.id, ...db.spendProjection(owned.fleet.id) });
@@ -2378,6 +2513,108 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       res.status(500).json(publicError(err));
     }
   });
+
+  // ── Settleable usage by role + period (us-yz-usage-settleable) ────────────
+  //
+  // The bill-shaped projection over the permanent daily rollup: ask for one
+  // role (member id / ref / title) and a period, get that role's usage total
+  // plus its detail entry. `total` is computed from the exact `details` array
+  // returned in the same response, so total === Σ details by construction.
+  // No turns in the period is a 200 with zero totals and note「无记录」— never
+  // an error and never a non-zero number. Read-only; owner or steward/admin.
+  const resolveUsageRole = (db, fleetId, key) => {
+    const members = db.listMembers(fleetId);
+    const byId = members.find((m) => m.id === key) ?? null;
+    if (byId) return { member: byId };
+    const matches = members.filter((m) => (m.ref ?? null) === key || m.title === key);
+    if (matches.length > 1) {
+      return {
+        error: `role '${key}' is ambiguous — matches posts ${matches
+          .map((m) => `${m.id} (${m.title})`)
+          .join(", ")}; pass the member id`,
+      };
+    }
+    const member = matches[0] ?? null;
+    if (!member) {
+      return {
+        member: null,
+        role: { id: key, memberId: key, known: false, title: null, ref: null, targetKind: null, targetId: null },
+      };
+    }
+    return { member };
+  };
+
+  const handleUsageSummary = (req, res, { detailView = false } = {}) => {
+    try {
+      const owned = requireFleetOperator(req, res);
+      if (!owned) return;
+      const q = req.query ?? {};
+      const resolvedPeriod = resolveUsagePeriod({
+        period: typeof q.period === "string" ? q.period : undefined,
+        from: q.from ?? q.since ?? q.start,
+        to: q.to ?? q.until ?? q.end,
+        now: Date.now(),
+      });
+      if (!resolvedPeriod.ok) {
+        return res.status(400).json({ ok: false, error: resolvedPeriod.error, code: "invalid_period" });
+      }
+      const db = getFleetDatabase();
+      const fleetId = owned.fleet.id;
+      const roleKey = [q.role, q.memberId, q.member].find((v) => typeof v === "string" && v.trim())?.trim() ?? null;
+      let role = null;
+      let memberFilter = null;
+      if (roleKey) {
+        const found = resolveUsageRole(db, fleetId, roleKey);
+        if (found.error) {
+          return res.status(400).json({ ok: false, error: found.error, code: "ambiguous_role" });
+        }
+        if (found.member) {
+          const m = found.member;
+          role = {
+            id: m.id,
+            memberId: m.id,
+            known: true,
+            title: m.title,
+            ref: m.ref ?? null,
+            targetKind: m.targetKind,
+            targetId: m.targetId,
+          };
+          memberFilter = m.id;
+        } else {
+          role = found.role;
+          memberFilter = roleKey;
+        }
+      }
+      const rows = db.listUsageDaily({
+        fleetId,
+        memberId: memberFilter,
+        fromDay: resolvedPeriod.period.fromDay,
+        toDay: resolvedPeriod.period.toDay,
+      });
+      const detailQuery = new URLSearchParams();
+      if (memberFilter) detailQuery.set("role", memberFilter);
+      detailQuery.set("from", resolvedPeriod.period.fromDay);
+      detailQuery.set("to", resolvedPeriod.period.toDay);
+      const detailUrl = `/api/fleets/${encodeURIComponent(fleetId)}/usage/details?${detailQuery.toString()}`;
+      const summary = buildUsageSummary({
+        fleetId,
+        role,
+        period: resolvedPeriod.period,
+        rows,
+        detailUrl,
+        now: Date.now(),
+      });
+      res.json(detailView ? { ...summary, detailView: true } : summary);
+    } catch (err) {
+      console.error("[fleets] usage settlement error:", err.message);
+      res.status(500).json(publicError(err));
+    }
+  };
+
+  router.get("/:id/usage", (req, res) => handleUsageSummary(req, res));
+  router.get("/:id/usage/summary", (req, res) => handleUsageSummary(req, res));
+  router.get("/:id/usage/settlement", (req, res) => handleUsageSummary(req, res));
+  router.get("/:id/usage/details", (req, res) => handleUsageSummary(req, res, { detailView: true }));
 
   // ── 跨线成本聚合 (add-owner-cross-line-view 1.2, charter C1) ──────────────
   // 主人侧只读聚合：六账按线分组、各带口径与最近对账时间、互相不混加（schema
@@ -2520,7 +2757,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // 提议入口: 配置改动主张 → 决策车道（批准前零生效）。
   router.post("/:id/iterations/propose", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const out = createConfigChangeProposal({
@@ -2539,7 +2776,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.get("/:id/iterations", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       res.json({ iterations: getFleetDatabase().listIterations(owned.fleet.id) });
     } catch (err) {
@@ -2550,7 +2787,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // 从失败环重试: 不重跑整链 (published = 幂等返回)。
   router.post("/:id/iterations/:itId/retry", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const out = await retryIterationCast({
         db: getFleetDatabase(),
@@ -2615,7 +2852,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // face — plus the health rollup and the template-newer notice (D7).
   router.get("/:id/cockpit", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       db.expireOpenDecisions(owned.fleet.id);
@@ -2669,6 +2906,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
         members,
         statusCounts,
         decisions,
+        ...archivedNoticeFields(owned.fleet),
         // Badge caliber (align-owner-decision-badge-caliber): the count is the
         // owner-only one, never the full `decisions` length (deputy rows stay
         // visible in the cockpit's list, but they are not the owner's badge).
@@ -2785,6 +3023,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
           headline: null,
           blocks: [],
           sampledAt: Date.now(),
+          ...archivedNoticeFields(fleet),
         });
       }
 
@@ -2803,6 +3042,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       view.fleet.published = Boolean(fleet.consoleSlug);
       view.fleet.slug = fleet.consoleSlug ?? null;
       if (override) view.surfaceState = "overridden"; // 「已覆盖」；默认面不新增键
+      Object.assign(view, archivedNoticeFields(fleet));
       res.json(view);
     } catch (err) {
       console.error("[fleets] console error:", err.message);
@@ -2829,8 +3069,33 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
     if (!packId || !ownerEmail) return res.status(400).json({ error: "packId and owner are required", code: "run_readout_params" });
     try {
       const db = getFleetDatabase();
-      const fleet = db.findFleetByTemplate(packId, ownerEmail);
+      // us-yz-workspace-lifecycle: an archived linked workspace must answer an
+      // explicit "已归档" view (not the 404 "no fleet" that reads as never
+      // deployed). A live template row still wins when both exist.
+      const fleet =
+        db.findFleetByTemplate(packId, ownerEmail) ??
+        db.findFleetByTemplate(packId, ownerEmail, { includeArchived: true });
       if (!fleet) return res.status(404).json({ error: "no fleet for this owner+pack", code: "run_readout_no_fleet" });
+      // Archived linked workspace: answer the explicit archived notice right
+      // away — the readout must never degrade into a 404 ("never deployed") or
+      // require live pack metadata just to say 已归档.
+      if (fleet.state === "archived") {
+        return res.json({
+          v: 1,
+          fleet: {
+            id: fleet.id,
+            name: fleet.name,
+            state: fleet.state,
+            published: Boolean(fleet.consoleSlug),
+            slug: fleet.consoleSlug ?? null,
+          },
+          surface: "platform",
+          headline: null,
+          blocks: [],
+          sampledAt: Date.now(),
+          ...archivedNoticeFields(fleet),
+        });
+      }
       const templatePackId = fleet.sourceTemplate?.packId ?? null;
       const installed = templatePackId ? dbModule.getInstalledPack(templatePackId) : null;
       const override = templatePackId ? surfaceCandidateStore().activeConsoleSection(templatePackId) : null;
@@ -2844,6 +3109,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
           headline: null,
           blocks: [],
           sampledAt: Date.now(),
+          ...archivedNoticeFields(fleet),
         });
       }
       const view = buildConsoleViewModel({
@@ -2859,6 +3125,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       view.fleet.published = Boolean(fleet.consoleSlug);
       view.fleet.slug = fleet.consoleSlug ?? null;
       if (override) view.surfaceState = "overridden";
+      Object.assign(view, archivedNoticeFields(fleet));
       res.json(view);
     } catch (err) {
       console.error("[fleets] run-readout error:", err.message);
@@ -2923,13 +3190,15 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       if (!packId) return res.status(400).json({ error: "packId is required" });
       const db = getFleetDatabase();
       const fleet = typeof db.findFleetByTemplate === "function"
-        ? db.findFleetByTemplate(packId, user.email)
+        ? db.findFleetByTemplate(packId, user.email) ??
+          db.findFleetByTemplate(packId, user.email, { includeArchived: true })
         : null;
       if (!fleet) return res.json(null);
       return res.json({
         fleetId: fleet.id,
         state: fleet.state,
         consoleSlug: fleet.consoleSlug ?? null,
+        ...archivedNoticeFields(fleet),
       });
     } catch (err) {
       console.error("[fleets] console-handle error:", err.message);
@@ -2939,8 +3208,11 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   // Instantiate a fleet from an installed pack's template section. Install
   // never auto-runs: the fleet is born all-paused with a 待启动 banner.
-  const templateDeps = (db) => ({
+  const templateDeps = (db, auditMetaValue = null) => ({
     db,
+    // Actor/via threaded into fleet_members writes so template-created and
+    // upgraded posts land in the team audit trail under the real operator.
+    ...(auditMetaValue ? { auditMeta: auditMetaValue } : {}),
     // Harness availability gate (carry-member-harness 3.1): provisioned/upgraded
     // posts only take a declared harness this host actually executes.
     getHarness,
@@ -3204,7 +3476,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
         // 类型不符 → params-invalid 422 指名缺失槽，零实化痕迹。
         params: req.body?.params && typeof req.body.params === "object" && !Array.isArray(req.body.params) ? req.body.params : null,
         workspace: workspaceOverride,
-        deps: templateDeps(db),
+        deps: templateDeps(db, auditMeta(req, "POST /api/fleets/from-template")),
       });
       if (!out.ok) {
         // params-invalid 是 422 口径（参数不合 ≠ 请求畸形），其余与既往一致。
@@ -3289,7 +3561,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // cockpit's "new version" notice never writes. Owner-scoped.
   router.post("/:id/upgrade-template", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const { fleet } = owned;
       const packId = fleet.sourceTemplate?.packId;
@@ -3315,7 +3587,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
         version: installed.version ?? null,
         manifest: installed.manifest,
         params: req.body?.params && typeof req.body.params === "object" && !Array.isArray(req.body.params) ? req.body.params : null,
-        deps: templateDeps(getFleetDatabase()),
+        deps: templateDeps(getFleetDatabase(), auditMeta(req, "POST /api/fleets/:id/upgrade-template")),
       });
       if (!out.ok) {
         if (out.code === "params-invalid") {
@@ -3341,7 +3613,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // everything was born paused).
   router.post("/:id/start", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       if (owned.fleet.state === "archived") {
@@ -3350,7 +3622,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       db.updateFleet(owned.fleet.id, { state: "active" }, auditMeta(req, "POST /api/fleets/:id/start"));
       for (const m of db.listMembers(owned.fleet.id)) {
         if (m.cadence && m.cadence.enabled === false) {
-          db.updateMember(m.id, { cadence: { ...m.cadence, enabled: true } });
+          db.updateMember(m.id, { cadence: { ...m.cadence, enabled: true } }, auditMeta(req, "POST /api/fleets/:id/start"));
         }
       }
       const reconcile = await runReconcile(owned.fleet.id);
@@ -3366,16 +3638,78 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // reports, decisions, sessions, owner, credentials never do.
   router.get("/:id/export", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const members = db.listMembers(owned.fleet.id);
       const declared = declaredPluginsForFleet({ fleet: owned.fleet, getInstalledPack: dbModule.getInstalledPack });
-      const manifest = exportFleetToTemplate(owned.fleet, members, { plugins: declared.plugins });
+      // 整体编制导出（us-yz-workspace-export A1）：来源 pack 的模板段用来
+      // 判出哪些岗位的角色预设出自该包，导出的成员随之带上 packId 依赖
+      // （目标环境没装这个包时，导入预检才能逐项点名）。
+      const sourcePackId = owned.fleet.sourceTemplate?.packId ?? null;
+      const sourcePack = sourcePackId
+        ? { packId: sourcePackId, manifest: dbModule.getInstalledPack(sourcePackId)?.manifest ?? null }
+        : null;
+      const manifest = exportFleetToTemplate(owned.fleet, members, { plugins: declared.plugins, sourcePack });
       res.setHeader("content-disposition", `attachment; filename="fleet-${owned.fleet.id}.json"`);
       res.json(manifest);
     } catch (err) {
       console.error("[fleets] export error:", err.message);
+      res.status(500).json(publicError(err));
+    }
+  });
+
+  // Import (us-yz-workspace-export A2): take an exported team artifact and
+  // reproduce the team in the caller's workspace. Same template parser as
+  // instantiation; missing member dependencies (source pack not installed,
+  // declared model absent from the target roster) refuse the WHOLE import and
+  // itemize every gap at once. Landed paused at birth like any instantiation.
+  router.post("/import", async (req, res) => {
+    try {
+      const user = resolveUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      const body = req.body ?? {};
+      let workspaceOverride;
+      if (body.workspace !== undefined) {
+        workspaceOverride = normalizeFleetWorkspace(body.workspace);
+        if (workspaceOverride === undefined) {
+          return res.status(400).json({ error: "workspace must be {root: string, members?: string[]} or null" });
+        }
+      }
+      const db = getFleetDatabase();
+      const out = await importFleetFromTemplate({
+        manifest: body.manifest ?? body.template ?? body,
+        ownerEmail: user.email,
+        name: typeof body.name === "string" ? body.name : null,
+        workspace: workspaceOverride,
+        deps: {
+          ...templateDeps(db, auditMeta(req, "POST /api/fleets/import")),
+          getInstalledPack: (packId) => dbModule.getInstalledPack(packId),
+          modelRoster: modelRoster(),
+        },
+      });
+      if (!out.ok) {
+        if (out.code === "dependencies-missing") {
+          return res.status(422).json({
+            error: out.error,
+            code: out.code,
+            missing: out.missing,
+            missingPacks: out.missing.filter((m) => m.kind === "pack").map((m) => m.packId),
+            missingModels: out.missing.filter((m) => m.kind === "model").map((m) => m.model),
+          });
+        }
+        return res.status(400).json({
+          error: out.error,
+          ...(out.code ? { code: out.code } : {}),
+          ...(out.errors ? { errors: out.errors } : {}),
+          ...(out.exceeding ? { exceeding: out.exceeding } : {}),
+        });
+      }
+      syncFleetPlugins(db);
+      for (const m of db.listMembers(out.fleet.id)) writeMemberFleetPost(out.fleet, m);
+      res.status(201).json(out);
+    } catch (err) {
+      console.error("[fleets] import error:", err.message);
       res.status(500).json(publicError(err));
     }
   });
@@ -3697,14 +4031,14 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // 岗位 model 才是回合实际解析链的第一跳（fleetModelFor → resolveModelChain）。
   // 不这样做 policy.model 就是一只没接线的旋钮：存了、看得见、不影响任何行为。
   // 声明为空则清掉岗位 model，回到继承（舰队默认 → cell 默认）。
-  function applyDeputyModel(db, fleetId, policy) {
+  function applyDeputyModel(db, fleetId, policy, meta = null) {
     const deputyId = policy?.deputyMemberId;
     if (!deputyId) return null;
     const member = db.getMember(deputyId);
     if (!member || member.fleetId !== fleetId) return null;
     const next = typeof policy.model === "string" && policy.model ? policy.model : null;
     if ((member.model ?? null) === next) return member;
-    db.updateMember(deputyId, { model: next });
+    db.updateMember(deputyId, { model: next }, meta);
     return db.getMember(deputyId);
   }
 
@@ -4673,7 +5007,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // equivalence comparison").
   router.get("/:id/cadence", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const posts = db.listMembers(owned.fleet.id).map((m) => ({
@@ -5039,8 +5373,22 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
       // close-out-trial-fleets 4.1：残留读面 `?trialResidue=1` 只列仍在跑的试跑舰队
       //（state=active 且名字以「·试跑」结尾）；干净时回空数组，不报错。
       const trialResidue = req.query?.trialResidue === "1";
+      // us-yz-workspace-lifecycle A1: archived workspaces leave the default
+      // list. `?includeArchived=1` / `?state=archived` opt back in for the
+      // archived group and for the restore flow.
+      const stateQuery =
+        typeof req.query?.state === "string" && FLEET_STATES.includes(req.query.state)
+          ? req.query.state
+          : null;
+      const includeArchived =
+        req.query?.includeArchived === "1" ||
+        req.query?.includeArchived === "true" ||
+        stateQuery === "archived";
       const fleets = db
         .listFleets({ ownerEmail: user.email })
+        .filter((fleet) =>
+          stateQuery ? fleet.state === stateQuery : includeArchived || fleet.state !== "archived",
+        )
         .filter(
           (fleet) =>
             !trialResidue ||
@@ -5050,8 +5398,10 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
           const members = db.listMembers(fleet.id);
           const tasks = taskIndexFor(fleet.id, jobs);
           const counts = {};
+          const memberViews = [];
           for (const m of members) {
             const view = memberView(db, fleet, m, tasks, { resolver: resolveMember, model });
+            memberViews.push(view);
             counts[view.status] = (counts[view.status] ?? 0) + 1;
           }
           return {
@@ -5060,6 +5410,16 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
             state: fleet.state,
             memberCount: members.length,
             statusCounts: counts,
+            // Team duty cadence at a glance (us-yz-fleet-cadence-visible): next
+            // trigger time + newest round outcome (success/failed/running) +
+            // consecutive-failure mark with its latest reason. Folded from the
+            // member views this list already computed — no extra roster read.
+            cadence: buildFleetCadenceView({
+              fleet,
+              members: memberViews,
+              tasks,
+              fleetStreak: db.fleetFailureStreak?.(fleet.id) ?? null,
+            }),
             // Row-level quick-edit fields (agent-teams-management D4): the
             // three inline-editable fields ride the list so the management
             // view never needs a per-row detail round-trip. Absent = null.
@@ -5371,9 +5731,151 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
     }
   });
 
+  // ── Team action audit trail (us-yz-audit-trail) ───────────────────────────
+  //
+  // Read face for roster/role/cadence changes: who changed what, when, and
+  // the before/after values. Records are appended at the fleets-db seam on
+  // every member mutation, so the latest entry always reconciles with the
+  // current member row (A2). Default order is chronological (seq ASC); pass
+  // ?order=desc for newest-first. `latest` and `latestMatchesCurrent` are
+  // computed against the live member rows so a mismatch is visible, never
+  // papered over.
+  const handleFleetAuditTrail = (req, res, { memberId = null } = {}) => {
+    try {
+      const owned = requireWorkspaceReader(req, res);
+      if (!owned) return;
+      const db = getFleetDatabase();
+      const q = req.query ?? {};
+      const numberOrNull = (v) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
+      const filters = {
+        memberId: memberId ?? (typeof q.memberId === "string" && q.memberId ? q.memberId : null),
+        field: typeof q.field === "string" && q.field ? q.field : null,
+        category: typeof q.category === "string" && q.category ? q.category : null,
+        action: typeof q.action === "string" && q.action ? q.action : null,
+        actor: typeof q.actor === "string" && q.actor ? q.actor : null,
+        since: numberOrNull(q.since),
+        until: numberOrNull(q.until),
+        limit: q.limit,
+        order: q.order === "desc" ? "desc" : "asc",
+      };
+      const audits = db.listFleetAuditTrail(owned.fleet.id, filters);
+      const latest = db.getLatestFleetAudit(owned.fleet.id);
+      const members = db.listMembers(owned.fleet.id);
+      let latestMatchesCurrent = null;
+      if (latest && latest.entityType === "member") {
+        const current = members.find((m) => m.id === latest.entityId) ?? null;
+        if (latest.field === "member") {
+          latestMatchesCurrent = latest.action === "member.delete"
+            ? current === null
+            : Boolean(current) && JSON.stringify(current) === JSON.stringify(latest.after);
+        } else {
+          const currentValue = current ? (current[latest.field] ?? null) : null;
+          latestMatchesCurrent = JSON.stringify(currentValue) === JSON.stringify(latest.after);
+        }
+      }
+      res.json({
+        ok: true,
+        fleetId: owned.fleet.id,
+        order: filters.order,
+        count: audits.length,
+        audits,
+        trail: audits,
+        events: audits,
+        latest,
+        latestMatchesCurrent,
+        current: { fleet: owned.fleet, members },
+      });
+    } catch (err) {
+      console.error("[fleets] audit trail read error:", err.message);
+      res.status(500).json(publicError(err));
+    }
+  };
+
+  router.get("/:id/audit-trail", (req, res) => handleFleetAuditTrail(req, res));
+  router.get("/:id/audit", (req, res) => handleFleetAuditTrail(req, res));
+  router.get("/:id/audit-log", (req, res) => handleFleetAuditTrail(req, res));
+  router.get("/:id/members/:mid/audit-trail", (req, res) => handleFleetAuditTrail(req, res, { memberId: req.params.mid }));
+  router.get("/:id/members/:mid/audit", (req, res) => handleFleetAuditTrail(req, res, { memberId: req.params.mid }));
+
+  // ── Workspace member roles (yizuo us-yz-member-roles) ─────────────────────
+  //
+  // GET lists the implicit owner plus assigned viewer/operator roles (any
+  // workspace member may read). PUT assigns/reassigns one email; DELETE revokes
+  // it. Both writes are owner (or cell admin) only — an operator cannot change
+  // roles, and the owner's implicit role cannot be reassigned. Every gate read
+  // hits the table per request, so a change applies on the very next call.
+  router.get("/:id/member-roles", (req, res) => {
+    try {
+      const owned = requireWorkspaceReader(req, res);
+      if (!owned) return;
+      const db = getFleetDatabase();
+      const roles = db.listFleetMemberRoles(owned.fleet.id);
+      res.json({
+        ok: true,
+        fleetId: owned.fleet.id,
+        owner: { email: owned.fleet.ownerEmail, role: "owner" },
+        roles,
+        members: roles,
+        viewerCount: roles.filter((r) => r.role === "viewer").length,
+        operatorCount: roles.filter((r) => r.role === "operator").length,
+      });
+    } catch (err) {
+      console.error("[fleets] member roles read error:", err.message);
+      res.status(500).json(publicError(err));
+    }
+  });
+
+  router.put("/:id/member-roles/:email", (req, res) => {
+    try {
+      const owned = requireWorkspaceOwner(req, res);
+      if (!owned) return;
+      const email = normalizeWorkspaceEmail(req.params.email);
+      if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: "email must be a valid address", code: "workspace_role_email_invalid" });
+      }
+      if (email === normalizeWorkspaceEmail(owned.fleet.ownerEmail)) {
+        return res.status(400).json({
+          error: "the workspace owner's role is implicit and cannot be reassigned",
+          code: "workspace_role_owner_implicit",
+        });
+      }
+      const role = req.body?.role;
+      if (!WORKSPACE_MEMBER_ROLES.includes(role)) {
+        return res.status(400).json({
+          error: `role must be one of ${WORKSPACE_MEMBER_ROLES.join(", ")}`,
+          code: "workspace_role_invalid",
+        });
+      }
+      const out = getFleetDatabase().setFleetMemberRole({
+        fleetId: owned.fleet.id,
+        email,
+        role,
+        assignedBy: owned.user.email,
+      });
+      if (!out.ok) return res.status(400).json({ error: out.error });
+      res.json({ ok: true, fleetId: owned.fleet.id, memberRole: out.memberRole });
+    } catch (err) {
+      console.error("[fleets] member role assign error:", err.message);
+      res.status(500).json(publicError(err));
+    }
+  });
+
+  router.delete("/:id/member-roles/:email", (req, res) => {
+    try {
+      const owned = requireWorkspaceOwner(req, res);
+      if (!owned) return;
+      const out = getFleetDatabase().removeFleetMemberRole(owned.fleet.id, req.params.email);
+      if (!out.removed) return res.status(404).json({ error: "Member role not found" });
+      res.json({ ok: true, fleetId: owned.fleet.id, removed: normalizeWorkspaceEmail(req.params.email) });
+    } catch (err) {
+      console.error("[fleets] member role remove error:", err.message);
+      res.status(500).json(publicError(err));
+    }
+  });
+
   router.get("/:id", (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceReader(req, res);
       if (!owned) return;
       const db = getFleetDatabase();
       const members = db.listMembers(owned.fleet.id);
@@ -5395,6 +5897,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
         fleet: owned.fleet,
         members: views,
         statusCounts,
+        ...archivedNoticeFields(owned.fleet),
         // 同一口径 (openspec: owner-inbox)：舰队详情页的拍板按钮与抽屉标题
         // 都读这个数，必须与入口徽标一致；deputy 的数在 deputyOpenCount。
         openDecisions: db.countOwnerOpenDecisions(owned.fleet.id),
@@ -5410,6 +5913,11 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
         // 没建过角色行的岗不出现（不是空对象）——「没有角色」与「角色器官为空」
         // 必须可区分。读面无副作用，不自动建行。
         roleStates: db.listRoleStates(owned.fleet.id),
+        // Workspace 成员角色（yizuo us-yz-member-roles）：owner 隐式 + 已分配
+        // 的 viewer/operator 行；myRole 是本次请求者的生效角色（读面可据此
+        // 隐藏只读成员不能用的按钮，写面的拒绝仍以路由闸为准）。
+        memberRoles: db.listFleetMemberRoles(owned.fleet.id),
+        myRole: owned.role ?? "owner",
       });
     } catch (err) {
       console.error("[fleets] detail error:", err.message);
@@ -5417,9 +5925,55 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
     }
   });
 
+  // us-yz-workspace-lifecycle A2: restore an archived workspace. This is the
+  // one door out of `archived` (PATCH stays terminal for existing callers and
+  // the batch guard). Nothing is recreated — archive kept every row; flipping
+  // state back and reconciling brings the team, roster and run history back in
+  // place. Default target is `paused` (safe: no cadence resumes behind the
+  // owner's back); body { state: "active" } restores directly to active.
+  router.post("/:id/restore", async (req, res) => {
+    try {
+      const owned = requireFleetOperator(req, res);
+      if (!owned) return;
+      const { fleet } = owned;
+      if (fleet.state !== "archived") {
+        return res.status(409).json({
+          error: "Workspace is not archived",
+          code: "workspace_not_archived",
+          fleet: { id: fleet.id, name: fleet.name, state: fleet.state },
+        });
+      }
+      const requested = req.body?.state;
+      if (requested !== undefined && !["active", "paused"].includes(requested)) {
+        return res.status(400).json({ error: "state must be active or paused" });
+      }
+      const targetState = requested ?? "paused";
+      const db = getFleetDatabase();
+      const updated = db.updateFleet(
+        fleet.id,
+        { state: targetState },
+        auditMeta(req, `POST /api/fleets/${fleet.id}/restore`),
+      );
+      syncFleetPlugins(db);
+      const reconcile = await runReconcile(fleet.id);
+      recordBuildSnapshot(fleet.id, "change");
+      res.json({
+        ok: true,
+        restored: true,
+        previousState: "archived",
+        fleet: updated,
+        memberCount: db.listMembers(fleet.id).length,
+        reconcile,
+      });
+    } catch (err) {
+      console.error("[fleets] restore error:", err.message);
+      res.status(500).json(publicError(err));
+    }
+  });
+
   router.patch("/:id", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const { fleet } = owned;
       const { name, state, defaultModel, effort, contextBudget } = req.body ?? {};
@@ -5697,7 +6251,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.post("/:id/members", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const { fleet } = owned;
       if (fleet.state === "archived") {
@@ -5845,7 +6399,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.patch("/:id/members/:mid", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const { fleet } = owned;
       const db = getFleetDatabase();
@@ -6031,7 +6585,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
   // it for a clean handover.
   router.post("/:id/members/:mid/swap", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const { fleet } = owned;
       if (fleet.state === "archived") {
@@ -6135,7 +6689,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.delete("/:id/members/:mid", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const { fleet } = owned;
       if (fleet.state === "archived") {
@@ -6175,7 +6729,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.post("/:id/members/:mid/pause", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const { fleet } = owned;
       if (fleet.state === "archived") {
@@ -6201,7 +6755,7 @@ export function createFleetRoutes(app, ctx = null, { mount = "/api/fleets", guar
 
   router.post("/:id/members/:mid/resume", async (req, res) => {
     try {
-      const owned = requireOwnedFleet(req, res);
+      const owned = requireWorkspaceOperator(req, res);
       if (!owned) return;
       const { fleet } = owned;
       if (fleet.state === "archived") {

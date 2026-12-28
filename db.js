@@ -54,6 +54,12 @@ import {
   serializeForkedFrom,
   forkedFromSessionId,
 } from "./lib/chat-session-lineage.js";
+// 战役可回查（marketing us-mkt-campaign-review）：战役 / 线索 / 归属台账三张表
+// 的 DDL 单一来源在 lib/marketing-campaign-review.js（与 PG 基线同形）。
+import { MARKETING_CAMPAIGN_REVIEW_STATEMENTS } from "./lib/marketing-campaign-review.js";
+// 访客咨询进对接队列（marketing us-mkt-inquiry-handoff）：咨询与状态流转台账两张表
+// 的 DDL 单一来源在 lib/marketing-inquiry-handoff.js（与 PG 基线同形）。
+import { MARKETING_INQUIRY_STATEMENTS } from "./lib/marketing-inquiry-handoff.js";
 
 const MIGRATIONS = [
   {
@@ -2134,7 +2140,51 @@ const MIGRATIONS = [
       `DROP TABLE IF EXISTS thread_bridges`,
     ],
   },
-
+  {
+    // zhiku us-zk-review-publish: review `ignore` is a real ledger event
+    // (fd-knowledge ignoreReviewProposal writes via='ignore'; the queue's 7-day
+    // cooldown reads listKnowledgeCitations({ via: 'ignore' })). v148's CHECK
+    // only allowed search/cite, so rebuild the table to admit it. Guarded by
+    // the stored DDL so an already-migrated table is untouched.
+    version: 160,
+    apply: (db) => {
+      const row = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_citations'")
+        .get();
+      if (!row || String(row.sql || "").includes("'ignore'")) return;
+      db.exec(`CREATE TABLE knowledge_citations_v160 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        concept_id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        via TEXT NOT NULL CHECK (via IN ('search', 'cite', 'ignore')),
+        ref TEXT
+      )`);
+      db.exec(`INSERT INTO knowledge_citations_v160 (id, concept_id, at, via, ref)
+        SELECT id, concept_id, at, via, ref FROM knowledge_citations`);
+      db.exec(`DROP TABLE knowledge_citations`);
+      db.exec(`ALTER TABLE knowledge_citations_v160 RENAME TO knowledge_citations`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_knowledge_citations_concept ON knowledge_citations(concept_id)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_knowledge_citations_at ON knowledge_citations(at)`);
+    },
+  },
+  {
+    // marketing us-mkt-campaign-review：战役可回查——线索按战役归组，复盘有读数。
+    //   marketing_campaigns           战役
+    //   marketing_leads               线索（状态闭集 new / following_up / closed）
+    //   marketing_lead_campaign_links 归属台账：只增不删，改归只给旧记录封口
+    //                                 （unassigned_at + moved_to_campaign_id），
+    //                                 原始关联记录不丢失。
+    version: 161,
+    statements: [...MARKETING_CAMPAIGN_REVIEW_STATEMENTS],
+  },
+  {
+    // marketing us-mkt-inquiry-handoff：访客咨询从落地页客服台进队列，不落空。
+    //   marketing_inquiries      咨询本体（receipt_no 为不可枚举受理编号；
+    //                            状态闭集 new / contacted / converted_to_lead）
+    //   marketing_inquiry_events 状态流转台账：只增不删，每次回写追加一行。
+    version: 162,
+    statements: [...MARKETING_INQUIRY_STATEMENTS],
+  },
 ];
 
 function nowIso() {
@@ -7060,7 +7110,7 @@ export function recordKnowledgeCitations(citations) {
   const now = new Date().toISOString();
   for (const c of citations) {
     if (!c?.concept_id) continue;
-    const via = c.via === "cite" ? "cite" : "search";
+    const via = c.via === "cite" ? "cite" : c.via === "ignore" ? "ignore" : "search";
     stmt.run(String(c.concept_id), String(c.at || now), via, c.ref ? String(c.ref).slice(0, 500) : null);
     count++;
   }

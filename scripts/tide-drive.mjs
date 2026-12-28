@@ -65,6 +65,7 @@ export const DOUBAO_LEGACY_PRIMARY = "doubao";
 import { roleQualityOf, roleQualityRound, prevAlarmKeysOf } from "../lib/role-quality.mjs";
 import { capabilityLoopRound, prevCapabilityLoopKeysOf, readCapabilityLoop } from "../lib/capability-loop.js";
 import { runCapabilityLoopTick } from "../lib/capability-loop-tick.js";
+import { runAdmRegistryPatrol } from "../lib/adm-registry-smoke.js";
 import { runGapScan, shouldEmitSuggestion, buildSuggestionEventInsert, evidenceGapsFromBoards } from "./lib/blueprint-gap-scan.mjs";
 import { openFindings, MAX_FINDINGS } from "./lib/findings-loop.mjs";
 import { loadTaskPlanFile, planCardSpecs, combinedPlanInfoOf, validateTaskPlan } from "../server/tide-task-plan.js";
@@ -109,6 +110,8 @@ import { satelliteRoots } from "../lib/satellite-roots.js";
 import { deliveryLandedOnMain, deliveryShaOfTask } from "./tide-run-backlog.mjs";
 
 const REPO = process.env.TIDE_DRIVE_REPO || process.cwd();
+// 代码根（release）与落仓（REPO）分离：外层 wrapper 注入 TIDE_CODE_ROOT，缺省退回旧行为。
+const CODE_ROOT = process.env.TIDE_CODE_ROOT || REPO;
 const DB = process.env.TIDE_DB || path.join(os.homedir(), ".facet", "tide.db");
 
 const argv = process.argv.slice(2);
@@ -2058,7 +2061,7 @@ function reviveEnvFailed() {
   const revived = [];
   for (const r of plan) {
     try {
-      execFileSync("node", [path.join(REPO, "scripts", "tide.mjs"), "requeue", r.taskId, "--reason", "env_failure_revive", "--db", DB], { encoding: "utf8", timeout: 30_000, stdio: "ignore" });
+      execFileSync("node", [path.join(CODE_ROOT, "scripts", "tide.mjs"), "requeue", r.taskId, "--reason", "env_failure_revive", "--db", DB], { encoding: "utf8", timeout: 30_000, stdio: "ignore" });
       revived.push(r);
     } catch (e) {
       console.error(`tide drive: 复活 ${r.taskId} 失败（${r.signature}）：${String(e?.message ?? e).slice(0, 160)}`);
@@ -2830,7 +2833,7 @@ export async function main() {
       if (started) {
         const logFd = openSync("/tmp/tide-inspect.log", "a");
         // 用 /bin/sh 包一层：inspect 退出（任何码）后删锁，父进程只管点火。
-        const cmd = `node ${JSON.stringify(path.join(REPO, "scripts", "tide-inspect.mjs"))} --apply; rc=$?; rm -rf ${JSON.stringify(lock)}; exit $rc`;
+        const cmd = `node ${JSON.stringify(path.join(CODE_ROOT, "scripts", "tide-inspect.mjs"))} --apply; rc=$?; rm -rf ${JSON.stringify(lock)}; exit $rc`;
         const child = spawn("/bin/sh", ["-c", cmd], {
           detached: true,
           stdio: ["ignore", logFd, logFd],
@@ -2906,6 +2909,21 @@ export async function main() {
     }
   } catch (e) {
     console.warn(`tide drive: capability-loop tick failed (best-effort): ${e.message}`);
+  }
+  // ── ADM registry patrol (us-adm-incremental-retrain) ────────────────────────
+  // Reads <root>/adm/registry-patrol.json: absent or disabled → no-op (cheap,
+  // no store read, no files written). Enabled + due → registry diff + fixed
+  // 50–100 probe replay; a drop above threshold derives an ADM retrain work
+  // card. Never touches the active adapter pointer. Best-effort: warn only.
+  try {
+    const ap = runAdmRegistryPatrol({ dryRun, env: process.env, now: Date.now() });
+    if (ap.action === "retrain_derived" || ap.action === "checked") {
+      const human = `tide drive: adm registry 冒烟 → ${ap.action} changed=${ap.result?.changed} drop=${ap.result?.smoke?.drop ?? "n/a"} retrain=${ap.result?.retrainCard?.cardId ?? "-"}`;
+      if (asJson) console.error(dryRun ? `${human} [dry-run]` : human);
+      else console.log(dryRun ? `${human} [dry-run]` : human);
+    }
+  } catch (e) {
+    console.warn(`tide drive: adm registry patrol failed (best-effort): ${e.message}`);
   }
   // Change inventory: every change with live cards, newest waves only matter
   // because task_id is the ledger's primary key.
@@ -3363,7 +3381,7 @@ export async function main() {
     const admitCandidates = stewardAdmitCandidatesOf(changes);
     for (const c of admitCandidates) {
       try {
-        const out = execFileSync("node", [path.join(REPO, "scripts", "tide.mjs"), "admit", "--change", c.changeId, "--db", DB], { encoding: "utf8" });
+        const out = execFileSync("node", [path.join(CODE_ROOT, "scripts", "tide.mjs"), "admit", "--change", c.changeId, "--db", DB], { encoding: "utf8" });
         c.admitOk = out.includes("— 可合");
       } catch { c.admitOk = false; }
       // 确定性 merge 收口（01:55 实测定型）：admit 可合 + merge 卡的交付已在
@@ -3441,7 +3459,7 @@ export async function main() {
                 // the deterministic settle with a usage error (measured 2026-12-21:
                 // the same two lines repeated ~29× per drive round in tide-drive.log).
                 const headSha = execFileSync("git", ["-C", REPO, "rev-parse", "--verify", "HEAD^{commit}"], { encoding: "utf8" }).trim();
-                const args = [path.join(REPO, "scripts", "tide-regate.mjs"), mergeCard.taskId, "--merged", headSha, "--db", DB];
+                const args = [path.join(CODE_ROOT, "scripts", "tide-regate.mjs"), mergeCard.taskId, "--merged", headSha, "--db", DB];
                 if (snap) args.push("--ci-snapshot", snap);
                 const out = execFileSync("node", args, { encoding: "utf8", timeout: 90_000 });
                 if (/settled → done/.test(out)) {
@@ -3655,7 +3673,7 @@ export async function main() {
       admissible = 0;
       for (const cid of mergeChanges) {
         try {
-          const out = execFileSync("node", [path.join(REPO, "scripts", "tide.mjs"), "admit", "--change", cid.trim(), "--db", DB], { encoding: "utf8" });
+          const out = execFileSync("node", [path.join(CODE_ROOT, "scripts", "tide.mjs"), "admit", "--change", cid.trim(), "--db", DB], { encoding: "utf8" });
           if (out.includes("— 可合")) admissible += 1;
         } catch { /* not admissible */ }
       }
@@ -4101,7 +4119,7 @@ function spawnLane({ laneArgs, wt, slug, label }) {
   // Lane code comes from the MAIN tree, the worktree is only the workspace:
   // a diverged/dirty worktree copy of the runner silently runs old code
   // (G12 family). argv[0] is rewritten to the absolute main-tree script.
-  const mainScript = path.join(REPO, "scripts", "tide-run-backlog.mjs");
+  const mainScript = path.join(CODE_ROOT, "scripts", "tide-run-backlog.mjs");
   const spawnArgs = laneArgs[0].endsWith("tide-run-backlog.mjs") ? [mainScript, ...laneArgs.slice(1)] : laneArgs;
   // A missing cwd makes spawn fail ASYNC (pid undefined, 0-byte log) while the
   // slice slot is already spent — check it first and report named (2026-12-16).

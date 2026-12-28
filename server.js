@@ -55,6 +55,9 @@ import { registerChatHistoryRoutes } from "./server/routes/chat-history.js";
 import { registerChatMentionRoutes } from "./server/routes/chat-mentions.js";
 import { registerCustodyRoutes } from "./server/routes/custody.js";
 import { registerMarketingEventRoutes } from "./server/routes/marketing-events.js";
+import { registerMarketingCampaignReviewRoutes } from "./server/routes/marketing-campaign-review.js";
+import { registerMarketingInquiryRoutes } from "./server/routes/marketing-inquiries.js";
+import { registerMarketConceptReadRoutes } from "./server/routes/market-concept-read.js";
 import { registerDomainOpsRoutes } from "./server/routes/domain-ops.js";
 import { registerTraceRoutes } from "./server/routes/trace.js";
 import { registerUserBindingRoutes } from "./server/routes/user-bindings.js";
@@ -67,6 +70,8 @@ import { registerDelegationRoutes } from "./server/routes/delegation.js";
 import { registerFleetArchitectRoutes } from "./server/fleet-architect.js";
 import { registerStewardRoutes } from "./server/routes/steward.js";
 import { registerHostedWorkspaceRoutes } from "./server/routes/hosted-workspace.js";
+import { registerWorkspaceInviteRoutes } from "./server/routes/workspace-invites.js";
+import { createWorkspaceInviteStore } from "./server/workspace-invite-store.js";
 import { attachDelegationAggregator } from "./server/delegation-aggregator.js";
 import { attachWorkerPool } from "./server/worker-slots.js";
 import { createRunWorkbenchHost } from "./server/run-workbench-host.js";
@@ -87,6 +92,8 @@ import { registerPaperTradingRoutes } from "./server/routes/paper-trading.js";
 import { registerSecuritiesReplayRoutes } from "./server/routes/securities-replay.js";
 import { registerSecuritiesFillReceiptRoutes } from "./server/routes/securities-fill-receipts.js";
 import { registerSecuritiesLimitOrderRoutes } from "./server/routes/securities-limit-orders.js";
+import { registerVideoCreationAssetRoutes } from "./server/routes/video-creation-assets.js";
+import { registerVideoCreationPipelineRoutes } from "./server/routes/video-creation-pipeline.js";
 import { registerCiyuanAccountRoutes } from "./server/routes/ciyuan-account.js";
 import { registerVoiceRoutes } from "./server/routes/voice.js";
 import { registerZhiyuRoutes } from "./gateway/zhiyu/index.js";
@@ -434,6 +441,13 @@ registerChatMentionRoutes(ctx);
 registerCustodyRoutes(ctx);
 // 营销转化埋点（close-marketing-funnel）：两个事件 + 一个内部读数面。
 registerMarketingEventRoutes(ctx);
+// 战役可回查（marketing us-mkt-campaign-review）：线索按战役归组 + 复盘读数。
+registerMarketingCampaignReviewRoutes(ctx);
+// 访客咨询进对接队列（marketing us-mkt-inquiry-handoff）：公开提交/查状态 + 运营队列/回写。
+registerMarketingInquiryRoutes(ctx);
+// 已核验概念读数（marketing us-mkt-verified-value-read）：按实体与概念读日期值/窗口序列，
+// 只接受已核验且未废弃的概念；未核验/已废弃明确拒绝，缺数留空不插值。
+registerMarketConceptReadRoutes(ctx);
 registerTraceRoutes(ctx);
 registerUserBindingRoutes(ctx);
 registerChannelRoutes(ctx);
@@ -508,6 +522,16 @@ registerStewardRoutes(ctx);
 // return 501 when their env is unset, so an unconfigured deployment is
 // byte-identical to before this change.
 registerHostedWorkspaceRoutes(ctx);
+// 内部试用 workspace 邀请门（product-blueprints/yizuo.yaml us-yz-invite-gated-entry）：
+// 未获邀请 → 403 WORKSPACE_INVITE_REQUIRED + 邀请流程指针；未登录 → 401；
+// 已登录但无该 workspace 权限 → 403 且不返回 workspace 任何字段（不渲染半截工作台）。
+// workspace / 邀请 / 邀请申请 与 mp-bindings.json 同约定落在部署 data 目录。
+{
+  ctx.workspaceInviteStore = createWorkspaceInviteStore({
+    file: path.join(storeDir("data"), "workspace-invites.json"),
+  });
+  registerWorkspaceInviteRoutes(ctx);
+}
 // Team directory, cell side (add-agent-team-directory): the owner's publish /
 // patch / withdraw face plus `GET /api/teams/cards`, the payload the platform
 // gateway samples. Truth stays here in `team_cards`; the gateway holds no copy.
@@ -806,6 +830,15 @@ registerSecuritiesFillReceiptRoutes(ctx);
 // 证券限价单挂单/改单/撤单（product-blueprints/securities-trading.yaml us-sec-limit-order）：
 // 未达价资金保持占用，改单返回旧/新状态对照，撤单释放冻结并记账，未知订单号 404 明确报错。
 registerSecuritiesLimitOrderRoutes(ctx);
+// 剧创产物按批次回查与重下载（product-blueprints/video-creation.yaml us-jc-asset-list）：
+// 批次列表逐条带 asset_id/file_path/生成时点与可用性标注；存储侧清理标「产物不可取回」，
+// 下载返回 410 ASSET_UNAVAILABLE；可取回条目按 file_path 原字节重下载。
+registerVideoCreationAssetRoutes(ctx);
+// 剧创生成任务提交/轮询/取回（product-blueprints/video-creation.yaml us-jc-job-submit-poll /
+// us-jc-quota-honest）：POST /api/v1/pipeline/generate 未登录 401 LOGIN_REQUIRED、车道不可用/
+// 额度不足 422（missing=login/lane/quota，不建任务不写流水）；受理时计费一次；
+// 轮询/取产物只读不烧额度；完成后按 asset 取回。
+registerVideoCreationPipelineRoutes(ctx);
 // The relay must register BEFORE the bots routes: POST /api/bots/relay/send
 // would otherwise match POST /api/bots/:id/send with id = "relay", and the
 // admin-gated handler there would answer a machine caller.

@@ -30,6 +30,8 @@ import { readPoolPolicy, applyPoolPolicyUpdate } from "../packages/facet-runtime
 import { listManagedMappings } from "../lib/verify-evidence-mapping.js";
 import { reportRetro } from "../scripts/tide-retro.mjs";
 import { readEvalV2Report } from "../packages/facet-runtime/src/index.js";
+import { createBenchObsClientFromEnv } from "../lib/bench-obs-client.js";
+import { readSwitchState, readMetricGroup, mergeEvalV2MetricGroup } from "../lib/bench-obs-read-switch.js";
 import {
   buildCustomerView,
   validateCustomerView,
@@ -258,6 +260,56 @@ export function buildTideTasks({ tasks = [], now = Date.now(), dbFile = null, db
   };
 }
 
+const OBS_DAY_MS = 86_400_000;
+const OBS_SH_OFFSET_MS = 8 * 3600_000;
+
+/** Window for the unified observation read face: complete natural days only. */
+export function observationRange(days = 7, now = Date.now()) {
+  const n = Math.max(1, Math.min(30, Number.parseInt(String(days ?? "7"), 10) || 7));
+  const shToday = new Date(Number(now) + OBS_SH_OFFSET_MS).toISOString().slice(0, 10);
+  const shift = (dateStr, delta) => new Date(Date.parse(`${dateStr}T00:00:00Z`) + delta * OBS_DAY_MS).toISOString().slice(0, 10);
+  const to = shift(shToday, -1);
+  const from = shift(to, -(n - 1));
+  return { days: n, from, to };
+}
+
+/** Pure projection of the kernel `/api/v1/obs/*` payloads for the dashboard. */
+export function summarizeObservation({ snapshots = [], definitions = [], state, range, now = Date.now() }) {
+  const byBucket = new Map();
+  for (const s of snapshots) {
+    if (!s || typeof s !== "object" || !s.bucket) continue;
+    let row = byBucket.get(s.bucket);
+    if (!row) {
+      row = { bucket: s.bucket, values: {}, quality: {} };
+      byBucket.set(s.bucket, row);
+    }
+    row.values[s.definition_id] = s.value;
+    row.quality[s.definition_id] = s.quality?.status ?? null;
+  }
+  const days = [...byBucket.values()].sort((a, b) => String(a.bucket).localeCompare(String(b.bucket)));
+  const digests = [...new Set(snapshots.map((s) => s.catalog_digest).filter(Boolean))];
+  return {
+    ok: true,
+    available: true,
+    schema: "tide-observation-read/v1",
+    group: state?.group ?? "tide_eval_v2",
+    backend: "bench_obs",
+    switch: state ?? null,
+    range,
+    catalog_digests: digests,
+    definitions: definitions.map((d) => ({
+      id: d.id,
+      title: d.title ?? d.id,
+      unit: d.unit ?? null,
+      version: d.version ?? d.definition_version ?? null,
+      status: d.status ?? null,
+    })),
+    days,
+    snapshot_count: snapshots.length,
+    fetched_at: new Date(Number(now)).toISOString(),
+  };
+}
+
 export function registerTideOverviewRoutes(app, {
   resolveUser,
   dbFile = null,
@@ -275,6 +327,8 @@ export function registerTideOverviewRoutes(app, {
   // Test seam only: inject a fake runtime snapshot cache; production builds
   // the worker-backed cache below.
   runtimeCache = null,
+  // Test seam only: inject a fake bench observation client.
+  benchObsClient = null,
   // Workspace that owns openspec/changes/*/notes/verify-evidence-map.json.
   // Defaults to TIDE_WORKSPACE / FACET_WORKSPACE, then the process cwd (a local
   // `facet dashboard` normally starts from the Tide checkout).
@@ -283,6 +337,7 @@ export function registerTideOverviewRoutes(app, {
   if (typeof resolveUser !== "function") throw new TypeError("registerTideOverviewRoutes requires resolveUser(req)");
   const file = dbFile || tideDbPath();
   const storiesCache = createStoriesCache({ ttlMs: storiesTtlMs });
+  const obsClient = benchObsClient || createBenchObsClientFromEnv(process.env);
   // 一个只读聚合快照（GET /api/tide/runtime）服务看板、助手与巡检；采集在
   // worker_threads 里跑 ps/psql/tail，主事件循环只读缓存，不再同步阻塞。
   const sharedRuntimeCache = runtimeCache ?? createRuntimeCache({
@@ -302,7 +357,7 @@ export function registerTideOverviewRoutes(app, {
   };
   app.options("/api/tide/tasks", (_req, res) => { corsRead(res); res.sendStatus(204); });
   app.options("/api/tide/overview", (_req, res) => { corsRead(res); res.sendStatus(204); });
-  for (const route of ["/api/tide/attention", "/api/tide/stories", "/api/tide/activity", "/api/tide/runtime"]) {
+  for (const route of ["/api/tide/attention", "/api/tide/stories", "/api/tide/activity", "/api/tide/runtime", "/api/tide/observation"]) {
     app.options(route, (_req, res) => { corsRead(res); res.sendStatus(204); });
   }
 
@@ -888,8 +943,14 @@ export function registerTideOverviewRoutes(app, {
   // ── Tide 评测 v2（tide-eval/v2：同刻对齐 + gate 拆 CI + 节拍分解 + 单卡成本）──
   // GET /api/tide/eval?days=7 → 读 tide_eval_v2_snapshots（cloud.finddata.tide-eval 小时写）。
   // 口径唯一实现 lib/tide-eval-v2.js；这里只读最近 days 个桶，不重算、不写库。
+  //
+  // 2026-12-28 切读面（facet-bench-observation-client 1.8/1.9）：开关 tide_eval_v2
+  // 默认走 bench_obs → 9 个 canonical 指标经 readMetricGroup 读统一观测面（只读完整
+  // 自然日，与 /api/tide/observation 同窗口）；其余字段仍取 legacy 快照行做过渡骨架
+  // （legacy 停写后冻结）。bench_obs 不可用 → fail-closed 返回 ok:false /
+  // available:false / gaps，不回退旧公式。回滚：BENCH_OBS_READ_GROUPS=legacy。
   app.options("/api/tide/eval", (_req, res) => { corsRead(res); res.sendStatus(204); });
-  app.get("/api/tide/eval", (req, res) => {
+  app.get("/api/tide/eval", async (req, res) => {
     if (!authFail(req, res)) return;
     res.setHeader("Cache-Control", "no-store");
     const days = Math.max(1, Math.min(31, Number.parseInt(String(req.query?.days ?? "7"), 10) || 7));
@@ -898,13 +959,130 @@ export function registerTideOverviewRoutes(app, {
       opened = openTideReadDb(file);
       const raw = opened.db;
       const dbx = { all: (sql, params = []) => raw.prepare(sql).all(...params) };
-      const report = readEvalV2Report(dbx, { days });
-      res.json({ ...report, backend: opened.backend });
+      const state = readSwitchState("tide_eval_v2", process.env);
+      if (state.backend !== "bench_obs") {
+        const report = readEvalV2Report(dbx, { days });
+        res.json({ ...report, backend: opened.backend, switch: state });
+        return;
+      }
+      const range = observationRange(days, Date.now());
+      const group = await readMetricGroup({
+        group: "tide_eval_v2",
+        client: obsClient,
+        params: { from: range.from, to: range.to, tenant: process.env.BENCH_OBS_TENANT || "finddata" },
+        env: process.env,
+      });
+      if (!group.available) {
+        res.status(200).json({
+          ok: false,
+          available: false,
+          schema: "tide-eval/v2",
+          backend: "bench_obs",
+          switch: group.state,
+          range,
+          days: [],
+          gaps: group.quality?.gaps ?? [{ code: "bench_obs_unavailable", detail: "unified observation read unavailable" }],
+          generatedAt: Date.now(),
+        });
+        return;
+      }
+      const legacy = readEvalV2Report(dbx, { days });
+      const merged = mergeEvalV2MetricGroup({
+        days: legacy.ok ? legacy.days : [],
+        snapshots: group.snapshots,
+        from: range.from,
+        to: range.to,
+      });
+      if (!merged.days.length) {
+        res.json({
+          ok: false,
+          available: true,
+          empty: { reason: "no_eval_snapshot", hint: "bench_obs 在该窗口无 tide_eval_v2 快照；回滚 BENCH_OBS_READ_GROUPS=legacy" },
+          schema: "tide-eval/v2",
+          backend: "bench_obs",
+          switch: group.state,
+          range,
+          days: [],
+          gaps: merged.gaps,
+        });
+        return;
+      }
+      const latest = merged.days[merged.days.length - 1];
+      res.json({
+        ok: true,
+        available: true,
+        schema: "tide-eval/v2",
+        backend: "bench_obs",
+        switch: group.state,
+        range,
+        generatedAt: Date.now(),
+        slots: latest.slot_target ?? null,
+        latest,
+        days: merged.days,
+        gaps: merged.gaps,
+        field_sources: { canonical: "bench_obs", other: "legacy_snapshot" },
+      });
     } catch (err) {
       res.json({ ok: false, error: "eval_unreadable", detail: String(err?.message ?? err).slice(0, 200), days: [] });
     } finally {
       opened?.close();
     }
+  });
+
+  // ── 统一观测读面（bench_obs 预览；人类看板与 Agent MCP 同源）──────────────
+  // GET /api/tide/observation?days=7 → 薄客户端直读知验台 /api/v1/obs/*，
+  // 只返回完整自然日；无分母为 null（UI 显示 —），上游失败 fail-closed 返回
+  // available=false + gap，不在 FACET 本地重算公式。cutover 开关状态随响应
+  // 透出，但本读面是显式预览，不等同于旧 /api/tide/eval 的默认切换。
+  app.get("/api/tide/observation", async (req, res) => {
+    if (!authFail(req, res)) return;
+    res.setHeader("Cache-Control", "no-store");
+    const range = observationRange(req.query?.days, Date.now());
+    let state = null;
+    try { state = readSwitchState("tide_eval_v2", process.env); } catch { state = null; }
+    let defsBody = null;
+    try { defsBody = await obsClient.definitions({ domain: "tide" }); } catch { defsBody = null; }
+    const result = await obsClient.snapshotsSafe({
+      from: range.from,
+      to: range.to,
+      tenant: process.env.BENCH_OBS_TENANT || "finddata",
+    });
+    if (!result.available) {
+      res.status(200).json({
+        ok: false,
+        available: false,
+        schema: "tide-observation-read/v1",
+        group: state?.group ?? "tide_eval_v2",
+        backend: "bench_obs",
+        switch: state,
+        range,
+        definitions: [],
+        days: [],
+        quality: result.quality ?? { status: "unavailable", gaps: [{ code: "bench_obs_unavailable", detail: "unified observation read unavailable" }] },
+        gaps: result.quality?.gaps ?? [],
+        fetched_at: new Date().toISOString(),
+      });
+      return;
+    }
+    const allowed = new Set(state?.definitions ?? []);
+    // bench_obs may host multiple domain catalogs (platform/tide/collab...).
+    // This read face is Tide-only: keep Tide/retro definitions returned by the
+    // Tide-domain catalog plus the legacy namespace prefix fallback.
+    const tideDefinitionIds = new Set(
+      (Array.isArray(defsBody?.definitions) ? defsBody.definitions : [])
+        .map((d) => d?.id)
+        .filter(Boolean),
+    );
+    const isTideDefinition = (id) =>
+      tideDefinitionIds.has(id) || /^(tide|retro)\./.test(String(id ?? ""));
+    let snapshots = result.snapshots.filter((s) => isTideDefinition(s?.definition_id));
+    if (allowed.size) snapshots = snapshots.filter((s) => allowed.has(s.definition_id));
+    res.status(200).json(summarizeObservation({
+      snapshots,
+      definitions: Array.isArray(defsBody?.definitions) ? defsBody.definitions : [],
+      state,
+      range,
+    }));
   });
 
   // GET /api/tide/runtime → 一站式只读运行快照（slots / dispatch / tasks / changes /

@@ -395,7 +395,7 @@ CREATE TABLE IF NOT EXISTS main.knowledge_citations (
   id BIGSERIAL PRIMARY KEY,
   concept_id TEXT NOT NULL,
   at TEXT NOT NULL,
-  via TEXT NOT NULL CHECK (via IN ('search', 'cite')),
+  via TEXT NOT NULL CHECK (via IN ('search', 'cite', 'ignore')),
   ref TEXT
 );
 CREATE TABLE IF NOT EXISTS main.knowledge_digests (
@@ -473,6 +473,53 @@ CREATE TABLE IF NOT EXISTS main.marketing_events (
   at_ms BIGINT NOT NULL,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   order_ref TEXT
+);
+CREATE TABLE IF NOT EXISTS main.marketing_campaigns (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS main.marketing_leads (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  signal_ref TEXT,
+  source TEXT,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'following_up', 'closed')),
+  campaign_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  status_updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS main.marketing_lead_campaign_links (
+  link_id TEXT PRIMARY KEY,
+  lead_id TEXT NOT NULL,
+  campaign_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  assigned_at TEXT NOT NULL,
+  unassigned_at TEXT,
+  moved_from_campaign_id TEXT,
+  moved_to_campaign_id TEXT,
+  reason TEXT
+);
+CREATE TABLE IF NOT EXISTS main.marketing_inquiries (
+  receipt_no TEXT PRIMARY KEY,
+  message TEXT NOT NULL,
+  contact TEXT,
+  source_page TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'converted_to_lead')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  status_updated_at TEXT,
+  status_note TEXT
+);
+CREATE TABLE IF NOT EXISTS main.marketing_inquiry_events (
+  event_id TEXT PRIMARY KEY,
+  receipt_no TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  note TEXT,
+  at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS main.notifications (
   id TEXT PRIMARY KEY,
@@ -1129,6 +1176,40 @@ CREATE INDEX IF NOT EXISTS idx_fleet_interaction_traces_session
   ON fleets.fleet_interaction_traces(fleet_id, session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_fleet_interaction_traces_time
   ON fleets.fleet_interaction_traces(fleet_id, started_at, created_at);
+CREATE TABLE IF NOT EXISTS fleets.fleet_audit_trail (
+  id TEXT PRIMARY KEY,
+  fleet_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  ts BIGINT NOT NULL,
+  actor TEXT,
+  via TEXT,
+  action TEXT NOT NULL,
+  category TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT,
+  member_title TEXT,
+  field TEXT NOT NULL,
+  before_value TEXT,
+  after_value TEXT,
+  meta TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_fleet_audit_trail_fleet
+  ON fleets.fleet_audit_trail(fleet_id, seq);
+CREATE INDEX IF NOT EXISTS idx_fleet_audit_trail_member
+  ON fleets.fleet_audit_trail(fleet_id, entity_id, seq);
+-- Workspace 成员角色（yizuo us-yz-member-roles）：owner 分配的 viewer/operator。
+CREATE TABLE IF NOT EXISTS fleets.fleet_member_roles (
+  id TEXT PRIMARY KEY,
+  fleet_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL,
+  assigned_by TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_member_roles_email
+  ON fleets.fleet_member_roles(fleet_id, email);
+
 CREATE TABLE IF NOT EXISTS fleets.fleet_interaction_trace_exports (
   id TEXT PRIMARY KEY,
   fleet_id TEXT NOT NULL,
@@ -1448,6 +1529,20 @@ CREATE TABLE IF NOT EXISTS clusters.capability_domain_teams (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS clusters.capability_domain_team_changes (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  operator TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  member_id TEXT,
+  role TEXT,
+  domain TEXT,
+  at TEXT NOT NULL,
+  before_json TEXT,
+  after_json TEXT
+);
 
 -- ── schema: blueprints ──────────────────────────────────────────────
 CREATE SCHEMA IF NOT EXISTS blueprints;
@@ -1656,6 +1751,13 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_search_events_at ON main.knowledge_sear
 CREATE INDEX IF NOT EXISTS idx_local_fleet_deployments_pack ON main.local_fleet_deployments(pack_id);
 CREATE INDEX IF NOT EXISTS idx_marketing_events_at ON main.marketing_events(at_ms);
 CREATE INDEX IF NOT EXISTS idx_marketing_events_name ON main.marketing_events(name);
+CREATE INDEX IF NOT EXISTS idx_marketing_leads_campaign ON main.marketing_leads(campaign_id);
+CREATE INDEX IF NOT EXISTS idx_marketing_leads_status ON main.marketing_leads(status);
+CREATE INDEX IF NOT EXISTS idx_marketing_lead_links_lead ON main.marketing_lead_campaign_links(lead_id, seq);
+CREATE INDEX IF NOT EXISTS idx_marketing_lead_links_campaign ON main.marketing_lead_campaign_links(campaign_id, assigned_at);
+CREATE INDEX IF NOT EXISTS idx_marketing_inquiries_status ON main.marketing_inquiries(status);
+CREATE INDEX IF NOT EXISTS idx_marketing_inquiries_created ON main.marketing_inquiries(created_at);
+CREATE INDEX IF NOT EXISTS idx_marketing_inquiry_events_receipt ON main.marketing_inquiry_events(receipt_no, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_broadcast_recipient ON main.notifications (broadcast_id, recipient_id) WHERE broadcast_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_notif_recipient ON main.notifications (recipient_kind, recipient_id, state);
 CREATE INDEX IF NOT EXISTS idx_outbound_audience ON main.outbound_ledger (audience, created_at);
@@ -1716,6 +1818,7 @@ CREATE INDEX IF NOT EXISTS idx_team_cards_fleet ON fleets.team_cards(cell_id, fl
 CREATE INDEX IF NOT EXISTS idx_clusters_last_used ON clusters.dynamic_clusters(last_used_at);
 CREATE INDEX IF NOT EXISTS idx_clusters_status ON clusters.dynamic_clusters(status);
 CREATE INDEX IF NOT EXISTS idx_capability_domain_teams_owner ON clusters.capability_domain_teams(owner_email, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_capability_domain_team_changes_team_seq ON clusters.capability_domain_team_changes(team_id, seq);
 CREATE INDEX IF NOT EXISTS idx_flow_card_comments_task ON task_flows.flow_card_comments(task_id, at);
 CREATE INDEX IF NOT EXISTS idx_task_card_deps_blocked_by ON task_flows.task_card_deps(blocked_by);
 CREATE INDEX IF NOT EXISTS idx_task_flow_reassign_task ON task_flows.task_flow_reassignments(task_id, at);
