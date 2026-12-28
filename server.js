@@ -60,6 +60,7 @@ import { registerMarketingCampaignReviewRoutes } from "./server/routes/marketing
 import { registerMarketingInquiryRoutes } from "./server/routes/marketing-inquiries.js";
 import { registerMarketingDataCoverageRoutes } from "./server/routes/marketing-data-coverage.js";
 import { registerMarketConceptReadRoutes } from "./server/routes/market-concept-read.js";
+import { registerMarketVerticalDirectoryRoutes } from "./server/routes/market-vertical-directories.js";
 import { registerDomainOpsRoutes } from "./server/routes/domain-ops.js";
 import { registerTraceRoutes } from "./server/routes/trace.js";
 import { registerUserBindingRoutes } from "./server/routes/user-bindings.js";
@@ -94,6 +95,7 @@ import { registerPaperTradingRoutes } from "./server/routes/paper-trading.js";
 import { registerSecuritiesReplayRoutes } from "./server/routes/securities-replay.js";
 import { registerSecuritiesFillReceiptRoutes } from "./server/routes/securities-fill-receipts.js";
 import { registerSecuritiesLimitOrderRoutes } from "./server/routes/securities-limit-orders.js";
+import { registerSecuritiesOrderHistoryRoutes } from "./server/routes/securities-order-history.js";
 import { registerSecuritiesQuantRoutes } from "./server/routes/securities-quant.js";
 import { registerInvestmentAlertBacktestRoutes } from "./server/routes/investment-alert-backtest.js";
 import { registerInvestmentAlertDeliveryLogRoutes } from "./server/routes/investment-alert-delivery-log.js";
@@ -460,6 +462,9 @@ registerMarketingDataCoverageRoutes(ctx.app, ctx);
 // 已核验概念读数（marketing us-mkt-verified-value-read）：按实体与概念读日期值/窗口序列，
 // 只接受已核验且未废弃的概念；未核验/已废弃明确拒绝，缺数留空不插值。
 registerMarketConceptReadRoutes(ctx.app, ctx);
+// 三垂类名录与序列闸门（marketing us-mkt-vertical-directories）：餐饮/花卉/酒店
+// 上市公司名录按 list_entities 实体口径返回；名录外实体明确拒绝并提示改用通用 read / read_series。
+registerMarketVerticalDirectoryRoutes(ctx.app, ctx);
 registerTraceRoutes(ctx);
 registerUserBindingRoutes(ctx);
 registerChannelRoutes(ctx);
@@ -864,6 +869,10 @@ registerInvestmentReadonlyGuardRoutes(ctx);
 // 证券限价单挂单/改单/撤单（product-blueprints/securities-trading.yaml us-sec-limit-order）：
 // 未达价资金保持占用，改单返回旧/新状态对照，撤单释放冻结并记账，未知订单号 404 明确报错。
 registerSecuritiesLimitOrderRoutes(ctx);
+// 证券订单生命周期回查（product-blueprints/securities-trading.yaml us-sec-order-history）：
+// 按订单号回查各状态带时间戳的完整生命周期（终态 FILLED/CANCELLED 可判定）；
+// 时间范围 from/to 分页回查，总量 total 可见、跨页订单 id 不重复。
+registerSecuritiesOrderHistoryRoutes(ctx);
 // 证券确定性量化工具带计算证据（product-blueprints/securities-trading.yaml
 // us-sec-quant-evidence）：compute_sma 等工具返回 value/params/warmup 与含计算步骤与参数的
 // evidence 数组；工具清单可读且不裁决 52 vs 58 的计数冲突。

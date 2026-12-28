@@ -4,7 +4,7 @@
 // 每个场景必须写成真实锚（文件/命令/结构断言）；TODO 桩一律红。
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -169,6 +169,20 @@ function runVersionPinScenario(scenario) {
   }
 }
 
+function runMeteringConsoleScenario(scenario) {
+  const root = resolveFdWanxingRoot();
+  try {
+    const out = execFileSync(
+      process.execPath,
+      [path.join(ROOT, "scripts/wanxing-metering-console-probe.mjs"), root, scenario],
+      { cwd: ROOT, encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] },
+    ).trim();
+    return out.split("\n").pop();
+  } catch (e) {
+    fail(`metering-console ${scenario} 真跑失败（fd-wanxing=${root}）：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-800)}`);
+  }
+}
+
 function runPlaygroundScenario(scenario) {
   const root = resolveFdWanxingRoot();
   // 选到的检出必须确含购买前试调实现（Runtime Plane v6+），避免命中旧分支检出后
@@ -244,7 +258,22 @@ function runSlaReadoutScenario(scenario) {
 // 可见 → 统一门面鉴权调用 → 同数据根重启仍驻留），再核对本 change 带日期的
 // 部署-驻留回执（receipts/deploy-serve-2026-12-29.json）。
 const DEPLOY_SERVE_CHANGE = "wanxing-deploy-serve-evidence";
-const DEPLOY_SERVE_RECEIPT = `openspec/changes/${DEPLOY_SERVE_CHANGE}/receipts/deploy-serve-2026-12-29.json`;
+const DEPLOY_SERVE_RECEIPT_REL = "receipts/deploy-serve-2026-12-29.json";
+// 归档前回执在活跃 change 目录；收尾归档后随 change 移入
+// openspec/changes/archive/<date>-wanxing-deploy-serve-evidence/，两处都认。
+const DEPLOY_SERVE_RECEIPT = (() => {
+  const active = `openspec/changes/${DEPLOY_SERVE_CHANGE}/${DEPLOY_SERVE_RECEIPT_REL}`;
+  if (existsSync(path.join(ROOT, active))) return active;
+  try {
+    const dir = readdirSync(path.join(ROOT, "openspec", "changes", "archive"))
+      .find((n) => n.endsWith(`-${DEPLOY_SERVE_CHANGE}`));
+    if (dir) {
+      const archived = `openspec/changes/archive/${dir}/${DEPLOY_SERVE_RECEIPT_REL}`;
+      if (existsSync(path.join(ROOT, archived))) return archived;
+    }
+  } catch { /* archive dir not present yet */ }
+  return active;
+})();
 const DEPLOY_SERVE_RECEIPT_DATE = "2026-12-29";
 
 function runDeployServeScenario() {
@@ -407,6 +436,18 @@ const CHECKS = {
     // 真跑 fd-wanxing Runtime Plane：仍有 active 锁定凭据时下线 v1 被拒
     // 409 VERSION_IN_USE 并返回 pinned_by（不静默切断）；吊销后可下线。
     return runVersionPinScenario("acc-wx-vp-2");
+  },
+  "us-wx-metering-console.acc-wx-3": () => {
+    // 真跑 fd-wanxing 控制台（真实 facade console/selfservice + SQLite 账本 +
+    // 真实 observer）：未登录/无效凭据 401；提供者登录只见自己部署的调用量与
+    // 结算汇总、读他人 403；ops 见全量但 my/earnings 403；控制台 board 见
+    // calls_total/unit_price_usd/cost.usd，控制台生成结算记录提供者身份并对账一致。
+    return runMeteringConsoleScenario("acc-wx-3");
+  },
+  "us-wx-metering-console.acc-wx-4": () => {
+    // 真跑 fd-wanxing Runtime Plane：驻留服务入口调用 → 计量行含时间/调用方/
+    // 单价，usage/cost 对齐；只读目录浏览（列表+详情）不产生计量。
+    return runMeteringConsoleScenario("acc-wx-4");
   },
   "us-wx-playground-before-buy.acc-wx-play-1": () => {
     // 真跑 fd-wanxing Runtime Plane + wanxing-facade 公开目录面：在架服务从
