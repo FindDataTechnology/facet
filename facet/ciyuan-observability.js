@@ -11,10 +11,13 @@
 // 凭据缺失或管理读面报错 → degraded（健康仍如实展示可达）；全部成功 → ok。
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { execFile } from "node:child_process";
 import { createGatewayAdmin } from "../fd-payments/src/index.js";
 
 const DEFAULT_MCP_SERVER = "ciyuan-admin";
+const DEFAULT_LOCAL_RECIPE_SERVICE = "cloud.finddata.ciyuan-local";
 const trimBase = (value) => String(value || "").trim().replace(/\/+$/, "");
 const errorText = (err) => String(err?.message ?? err ?? "unknown error").slice(0, 240);
 
@@ -275,6 +278,241 @@ function mcpChannelSources(channels) {
   ];
 }
 
+// ── 本地部署 recipe 只读自检（v0.6）：仅元信息，绝不读取 .env 内容 ──────────
+
+export function resolveLocalRecipeStateDir(env = {}) {
+  const explicit = String(env?.CIYUAN_LOCAL_STATE_DIR || "").trim();
+  if (explicit) return path.resolve(explicit);
+  const home = String(env?.HOME || os.homedir() || "").trim();
+  return path.join(home, ".facet", "ciyuan-local");
+}
+
+function statSafe(fsImpl, file) {
+  try {
+    return fsImpl.statSync(file);
+  } catch {
+    return null;
+  }
+}
+
+function fileMode(stat) {
+  return (stat.mode & 0o777).toString(8).padStart(3, "0");
+}
+
+function defaultLaunchctlInspect({ uid, label, timeoutMs = 900 }) {
+  return new Promise((resolve) => {
+    execFile(
+      "launchctl",
+      ["print", `gui/${uid}/${label}`],
+      { timeout: timeoutMs, maxBuffer: 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err) {
+          const text = String(stderr || err.message || "").trim();
+          if (err.code === 113 || /Could not find service/i.test(text)) {
+            resolve({ loaded: false, runtimeState: null, pid: null, error: null });
+            return;
+          }
+          resolve({ loaded: false, runtimeState: null, pid: null, error: errorText(text || "launchctl print failed") });
+          return;
+        }
+        const out = String(stdout || "");
+        const stateMatch = out.match(/^\s*state\s*=\s*(.+)$/m);
+        const pidMatch = out.match(/^\s*pid\s*=\s*(\d+)\s*$/m);
+        resolve({
+          loaded: true,
+          runtimeState: stateMatch ? stateMatch[1].trim() : null,
+          pid: pidMatch ? Number(pidMatch[1]) : null,
+          error: null,
+        });
+      },
+    );
+  });
+}
+
+export async function inspectLocalRecipe({
+  env = {},
+  stateDir = "",
+  fsImpl = fs,
+  launchctlFn = null,
+  now = () => new Date(),
+} = {}) {
+  const checkedAt = now().toISOString();
+  const dir = path.resolve(stateDir || resolveLocalRecipeStateDir(env));
+  const home = String(env?.HOME || os.homedir() || "").trim();
+  const label = DEFAULT_LOCAL_RECIPE_SERVICE;
+  const envPath = path.join(dir, ".env");
+  const binPath = path.join(dir, "bin", "sub2api");
+  const plistPath = home ? path.join(home, "Library", "LaunchAgents", `${label}.plist`) : "";
+  const stateStat = statSafe(fsImpl, dir);
+  const envStat = statSafe(fsImpl, envPath);
+  const binStat = statSafe(fsImpl, binPath);
+  const plistStat = plistPath ? statSafe(fsImpl, plistPath) : null;
+  const stateDirExists = Boolean(stateStat?.isDirectory());
+  const envFile = {
+    path: envPath,
+    exists: Boolean(envStat?.isFile()),
+    mode: envStat?.isFile() ? fileMode(envStat) : null,
+    safe: envStat?.isFile() ? (envStat.mode & 0o077) === 0 : false,
+  };
+  const binary = {
+    path: binPath,
+    exists: Boolean(binStat?.isFile()),
+    size: binStat?.isFile() ? binStat.size : null,
+    mtime: binStat?.isFile() ? new Date(binStat.mtimeMs).toISOString() : null,
+  };
+  const plistExists = Boolean(plistStat?.isFile());
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  const platformSupported = process.platform === "darwin" && uid != null;
+  let launch = { loaded: false, runtimeState: null, pid: null, error: null, checked: false };
+  if (typeof launchctlFn === "function") {
+    try {
+      const got = (await launchctlFn({ uid, label, plistPath })) || {};
+      launch = {
+        loaded: Boolean(got.loaded),
+        runtimeState: got.runtimeState ?? null,
+        pid: Number.isFinite(got.pid) ? got.pid : null,
+        error: got.error ? errorText(got.error) : null,
+        checked: true,
+      };
+    } catch (err) {
+      launch = { loaded: false, runtimeState: null, pid: null, error: errorText(err), checked: true };
+    }
+  } else if (platformSupported && plistExists) {
+    const got = await defaultLaunchctlInspect({ uid, label });
+    launch = { ...got, checked: true };
+  }
+  const detected = Boolean(stateDirExists || envFile.exists || binary.exists || plistExists);
+  let recipeState = "absent";
+  if (detected) {
+    if (envFile.exists && !envFile.safe) recipeState = "warning";
+    else if (!binary.exists) recipeState = "partial";
+    else recipeState = "present";
+  }
+  const port = Number(env?.CIYUAN_LOCAL_PORT) > 0 ? Number(env.CIYUAN_LOCAL_PORT) : 32080;
+  const redisPort = Number(env?.CIYUAN_LOCAL_REDIS_PORT) > 0 ? Number(env.CIYUAN_LOCAL_REDIS_PORT) : 6390;
+  const dbPort = Number(env?.CIYUAN_LOCAL_DB_PORT) > 0 ? Number(env.CIYUAN_LOCAL_DB_PORT) : 5432;
+  return {
+    checkedAt,
+    detected,
+    state: recipeState,
+    stateDir: dir,
+    stateDirExists,
+    stateDirMode: stateStat?.isDirectory() ? fileMode(stateStat) : null,
+    envFile,
+    binary,
+    service: {
+      label,
+      plistPath: plistPath || null,
+      plistExists,
+      loaded: launch.loaded,
+      runtimeState: launch.runtimeState,
+      pid: launch.pid,
+      checked: launch.checked,
+      supported: platformSupported,
+      error: launch.error,
+    },
+    baseUrl: trimBase(env?.FACET_CIYUAN_URL) || `http://127.0.0.1:${port}`,
+    redis: { host: "127.0.0.1", port: redisPort },
+    database: {
+      host: String(env?.CIYUAN_LOCAL_DB_HOST || "127.0.0.1"),
+      port: dbPort,
+      user: String(env?.CIYUAN_LOCAL_DB_USER || "ciyuan"),
+      name: String(env?.CIYUAN_LOCAL_DB_NAME || "ciyuan_local"),
+    },
+    readonly: true,
+    secretsRead: false,
+  };
+}
+
+export function summarizeLocalRecipe(recipe) {
+  if (!recipe) return "未采集";
+  if (!recipe.detected) return "未检测到本地 recipe";
+  const bits = [recipe.state];
+  if (recipe.envFile?.exists) bits.push(`.env ${recipe.envFile.mode}${recipe.envFile.safe ? "" : "（需 600）"}`);
+  else bits.push(".env 缺失");
+  const svc = recipe.service || {};
+  if (svc.loaded) bits.push(`launchd ${svc.runtimeState || "loaded"}${svc.pid ? ` pid ${svc.pid}` : ""}`);
+  else if (svc.plistExists) bits.push("launchd 未加载");
+  else bits.push("未安装 launchd");
+  bits.push(recipe.binary?.exists ? "二进制就绪" : "二进制缺失");
+  return bits.join(" · ");
+}
+
+function localRecipeSources(recipe) {
+  if (!recipe) return [];
+  if (!recipe.detected) {
+    return [{
+      id: "local_recipe",
+      label: "本地部署 · facet-local recipe",
+      state: "skipped",
+      detail: `未检测到 ${recipe.stateDir}（远程或容器部署无需本地 recipe）`,
+    }];
+  }
+  return [{
+    id: "local_recipe",
+    label: "本地部署 · facet-local recipe",
+    state: recipe.state === "present" ? "ok" : "unavailable",
+    detail: `${recipe.stateDir} · ${summarizeLocalRecipe(recipe)}`,
+  }];
+}
+
+function localRecipeGaps(recipe) {
+  if (!recipe || !recipe.detected) return [];
+  const gaps = [];
+  if (recipe.envFile?.exists && !recipe.envFile.safe) {
+    gaps.push({
+      code: "ciyuan_local_env_permissive",
+      message: `本地 recipe 的 .env 权限为 ${recipe.envFile.mode}（${recipe.envFile.path}），应限制为 600。`,
+    });
+  }
+  if (!recipe.binary?.exists) {
+    gaps.push({
+      code: "ciyuan_local_binary_missing",
+      message: `本地 recipe 状态目录存在但缺少二进制 ${recipe.binary?.path || "bin/sub2api"}；运行 deploy/facet-local.sh up --build 可修复。`,
+    });
+  }
+  if (recipe.service?.plistExists && recipe.service?.checked && !recipe.service.loaded && !recipe.service.error) {
+    gaps.push({
+      code: "ciyuan_local_service_not_loaded",
+      message: `本地 recipe 已安装 launchd 服务 ${recipe.service.label} 但当前未加载；运行 deploy/facet-local.sh install-service 或检查 launchctl。`,
+    });
+  }
+  return gaps;
+}
+
+/**
+ * MCP 第 5 个只读工具使用：探活 + 本地 recipe 元信息（不读取任何密钥）。
+ */
+export async function readCiyuanRuntimeStatus({
+  env = process.env,
+  baseUrl = "",
+  fetchImpl = null,
+  localRecipe = null,
+  localRecipeFn = null,
+  now = () => new Date(),
+  healthTimeoutMs = 5000,
+} = {}) {
+  const base = trimBase(baseUrl || env.FACET_CIYUAN_URL || env.SUB2API_BASE_URL);
+  const checkedAt = now().toISOString();
+  let health = { ok: false, status: 0, error: "base URL not configured" };
+  if (base) health = await probeHealth(base, { fetchImpl, timeoutMs: healthTimeoutMs });
+  let recipe = localRecipe;
+  if (!recipe && typeof localRecipeFn === "function") {
+    try {
+      recipe = await localRecipeFn({ env, now });
+    } catch (err) {
+      recipe = { checkedAt, detected: false, state: "unavailable", error: errorText(err), readonly: true };
+    }
+  }
+  return {
+    checkedAt,
+    baseUrl: base || null,
+    health,
+    localRecipe: recipe,
+    readonly: true,
+  };
+}
+
 /**
  * Read a read-only Ciyuan snapshot. Injectable for tests and for callers that
  * already hold a gateway-admin port.
@@ -363,7 +601,7 @@ function mcpBindingOf(bindings) {
   return { bound: servers.length > 0, servers, tools };
 }
 
-function baseAgent({ bindings, channels = null }) {
+function baseAgent({ bindings, channels = null, recipe = null }) {
   const servers = bindings.map((b) => String(b?.server ?? "")).filter(Boolean);
   const channelText = summarizeMcpChannels(channels);
   return {
@@ -378,14 +616,130 @@ function baseAgent({ bindings, channels = null }) {
           ? `已声明只读绑定：${servers.join(", ")}（${channelText}）`
           : `未声明只读绑定（${channelText}）`,
       },
+      {
+        label: "本地部署",
+        value: recipe ? (recipe.detected ? summarizeLocalRecipe(recipe) : "未检测到本地 facet-local recipe（远程或容器部署无需本地 recipe）") : "未采集本地 recipe",
+      },
     ],
     rows: bindings,
     notes: [
       "词元计量与账单真源仍在词元（sub2api）内；FACET 不复制第二套用量/扣费数据。",
       "本层只读：不在 FACET 页面调整余额、账号、Key 或语音凭证。",
       `MCP 双通道：operator stdio（mcp.json）与 fd-mcp-gateway 的挂载/注册状态只读检测，当前 ${channelText}。`,
+      ...(recipe?.detected ? [`本地部署 recipe 只读自检：${summarizeLocalRecipe(recipe)}（仅元信息，不读取 .env 内容）。`] : []),
     ],
   };
+}
+
+// ── 统一只读自检（v0.7）：把来源/缺口收敛成可执行 check 列表 ─────────────────
+
+export function buildCiyuanDoctor(layer = {}) {
+  const d = layer?.details || {};
+  const gaps = Array.isArray(layer?.gaps) ? layer.gaps : [];
+  const checks = [];
+  const add = (id, label, status, detail, fix = null) => checks.push({ id, label, status, detail, fix });
+  const unconfigured = layer?.status === "unconfigured";
+  const healthOk = d.health?.ok === true;
+
+  if (unconfigured) {
+    add("health", "词元健康探针", "skip", "未配置 FACET_CIYUAN_URL", "设置 FACET_CIYUAN_URL 后重跑自检");
+  } else if (healthOk) {
+    add("health", "词元健康探针", "pass", `HTTP ${d.health?.status ?? 200}`);
+  } else {
+    add(
+      "health",
+      "词元健康探针",
+      "fail",
+      d.health?.error || "健康探针失败",
+      "检查 FACET_CIYUAN_URL 与词元进程/端口，确认 /health 可达",
+    );
+  }
+
+  if (unconfigured) {
+    add("admin_read", "词元管理只读面", "skip", "未配置词元地址", "配置 FACET_CIYUAN_URL 后重跑自检");
+  } else if (d.stats) {
+    add("admin_read", "词元管理只读面", "pass", "dashboard / ops / groups / accounts 只读投影可用");
+  } else {
+    const gap = gaps.find((g) => g.code === "ciyuan_admin_not_configured" || g.code === "ciyuan_admin_read_failed");
+    add(
+      "admin_read",
+      "词元管理只读面",
+      "fail",
+      gap?.message || "管理只读面不可用",
+      "确认 FACET broker 环境有 SUB2API_ADMIN_KEY 且只读凭据有效",
+    );
+  }
+
+  const binding = d.mcpBinding || { bound: false, servers: [], tools: [] };
+  if (binding.bound) {
+    add(
+      "mcp_binding",
+      "MCP 只读绑定",
+      "pass",
+      `${(binding.servers || []).join("、") || "ciyuan-admin"} · ${(binding.tools || []).length} 个只读工具`,
+    );
+  } else {
+    add("mcp_binding", "MCP 只读绑定", "warn", "尚未声明 ciyuan-admin 只读绑定", "安装或启用内置 packs/ciyuan，刷新后重试");
+  }
+
+  const channels = d.mcpChannels;
+  const channelsLive = Boolean(
+    channels &&
+      (channels.operator?.state === "mounted" ||
+        (channels.gateway?.state === "registered" && channels.gateway?.enabled !== false)),
+  );
+  if (!binding.bound) {
+    add("mcp_channel", "MCP 双通道", "skip", "未声明绑定，无需检查通道");
+  } else if (channelsLive) {
+    add("mcp_channel", "MCP 双通道", "pass", summarizeMcpChannels(channels));
+  } else {
+    add(
+      "mcp_channel",
+      "MCP 双通道",
+      "fail",
+      channels ? summarizeMcpChannels(channels) : "通道状态未采集",
+      "把 deploy/facet-local.sh mcp-json 加入 operator mcp.json，或运行 node scripts/ciyuan-gateway-register.mjs",
+    );
+  }
+
+  const recipe = d.localRecipe;
+  if (!recipe) {
+    add("local_recipe", "本地部署 recipe", "skip", "未采集 localRecipe", "升级 FACET 到包含 v0.6+ 的运行版本");
+  } else if (!recipe.detected) {
+    add(
+      "local_recipe",
+      "本地部署 recipe",
+      "skip",
+      `未检测到本地 recipe（${recipe.stateDir || "~/.facet/ciyuan-local"}）；远程或容器部署正常`,
+    );
+  } else if (recipe.state === "present") {
+    add("local_recipe", "本地部署 recipe", "pass", summarizeLocalRecipe(recipe));
+  } else {
+    const fixes = [];
+    if (recipe.envFile?.exists && !recipe.envFile.safe) fixes.push(`chmod 600 ${recipe.envFile.path}`);
+    if (!recipe.binary?.exists) fixes.push("bash deploy/facet-local.sh up --build");
+    if (recipe.service?.plistExists && recipe.service?.checked && !recipe.service.loaded) {
+      fixes.push("bash deploy/facet-local.sh install-service");
+    }
+    add("local_recipe", "本地部署 recipe", "fail", summarizeLocalRecipe(recipe), fixes.join("；") || "按 gaps[].message 修复");
+  }
+
+  if (!gaps.length) {
+    add("gaps", "缺口与提示", "pass", "0 项");
+  } else {
+    add(
+      "gaps",
+      "缺口与提示",
+      "fail",
+      `${gaps.length} 项：${gaps.map((g) => g.code).join(", ")}`,
+      gaps[0]?.message || "按 gaps[].message 处理",
+    );
+  }
+
+  const count = (status) => checks.filter((c) => c.status === status).length;
+  const summary = { total: checks.length, pass: count("pass"), warn: count("warn"), fail: count("fail"), skip: count("skip") };
+  const status = summary.fail > 0 ? "fail" : summary.warn > 0 ? "warn" : "ok";
+  return { status, checkedAt: d.checkedAt ?? null, summary, checks };
 }
 
 export async function buildCiyuanLayer({
@@ -396,6 +750,8 @@ export async function buildCiyuanLayer({
   env = process.env,
   mcpChannels = null,
   mcpChannelsFn = null,
+  localRecipe = null,
+  localRecipeFn = null,
   now = () => new Date(),
 } = {}) {
   const base = trimBase(baseUrl);
@@ -425,18 +781,35 @@ export async function buildCiyuanLayer({
       (channels.operator?.state === "mounted" ||
         (channels.gateway?.state === "registered" && channels.gateway?.enabled !== false)),
   );
+  let recipe = localRecipe;
+  if (!recipe && typeof localRecipeFn === "function") {
+    try {
+      recipe = await localRecipeFn({ env, now });
+    } catch (err) {
+      recipe = {
+        checkedAt: now().toISOString(),
+        detected: false,
+        state: "unavailable",
+        error: errorText(err),
+        readonly: true,
+      };
+    }
+  }
   const links = [];
   if (wb) links.push({ label: "打开词元工作台", href: wb, kind: "external" });
-  const commonAgent = baseAgent({ bindings, channels });
+  const commonAgent = baseAgent({ bindings, channels, recipe });
   const channelSources = mcpChannelSources(channels);
+  const recipeSources = localRecipeSources(recipe);
+  const recipeGaps = localRecipeGaps(recipe);
   const notes = [
     "词元仍是独立服务：FACET 只按契约只读纳管，不把进程或数据并入 FACET。",
     "只读观测面：账号、余额、Key、语音凭证等写动作请前往词元工作台。",
     `MCP 双通道：${summarizeMcpChannels(channels)}。`,
   ];
+  if (recipe?.detected) notes.push(`本地部署 recipe：${summarizeLocalRecipe(recipe)}（仅元信息，不读取 .env 内容）。`);
 
   if (!base) {
-    return {
+    const layer = {
       id: "ciyuan",
       order: 6,
       name: "词元",
@@ -455,6 +828,7 @@ export async function buildCiyuanLayer({
         { id: "health", label: "词元 /health", state: "unconfigured" },
         { id: "admin_dashboard", label: "词元管理只读面", state: "skipped" },
         ...channelSources,
+        ...recipeSources,
       ],
       gaps: [
         { code: "ciyuan_not_configured", message: "未配置 FACET_CIYUAN_URL；不展示伪造的词元健康或用量数据。" },
@@ -462,6 +836,7 @@ export async function buildCiyuanLayer({
         ...(bindings.length && !channelsLive
           ? [{ code: "ciyuan_mcp_channel_absent", message: "ciyuan-admin 已声明只读绑定，但 operator stdio 与 fd-mcp-gateway 均未挂载/注册；会话里不会出现 ciyuan_* 工具。" }]
           : []),
+        ...recipeGaps,
       ],
       details: {
         baseUrl: null,
@@ -473,10 +848,13 @@ export async function buildCiyuanLayer({
         accounts: { items: [], total: 0 },
         mcpBinding: mcpBindingOf(bindings),
         mcpChannels: channels,
+        localRecipe: recipe,
         checkedAt: null,
         readonly: true,
       },
     };
+    layer.details.doctor = buildCiyuanDoctor(layer);
+    return layer;
   }
 
   let snap = null;
@@ -543,6 +921,7 @@ export async function buildCiyuanLayer({
         : snap.errors?.admin ?? snap.errors?.stats ?? "管理读面不可用",
     },
     ...channelSources,
+    ...recipeSources,
   ];
 
   const gaps = [];
@@ -563,8 +942,9 @@ export async function buildCiyuanLayer({
   if (bindings.length && !channelsLive) {
     gaps.push({ code: "ciyuan_mcp_channel_absent", message: "ciyuan-admin 已声明只读绑定，但 operator stdio 与 fd-mcp-gateway 均未挂载/注册；会话里不会出现 ciyuan_* 工具。" });
   }
+  for (const gap of recipeGaps) gaps.push(gap);
 
-  return {
+  const layer = {
     id: "ciyuan",
     order: 6,
     name: "词元",
@@ -589,8 +969,11 @@ export async function buildCiyuanLayer({
       },
       mcpBinding: mcpBindingOf(bindings),
       mcpChannels: channels,
+      localRecipe: recipe,
       checkedAt: snap.checkedAt ?? null,
       readonly: true,
     },
   };
+  layer.details.doctor = buildCiyuanDoctor(layer);
+  return layer;
 }

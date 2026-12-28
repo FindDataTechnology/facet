@@ -5,18 +5,22 @@ allowed-tools: Bash(facet:*), Bash(tide:*), Bash(node:*), Bash(git:*)
 license: MIT
 metadata:
   author: finddata
-  version: "1.33.0"
+  version: "1.35.0"
 ---
 # 快捷开发模式（tide-sprint）
 
 > **第 0 步：入口自检**：`tide` → `facet tide` → `npx --yes @finddatatechnology/facet tide` 逐级试；档位与降级见 `tide-onboard`。
 
-`tide-sprint` 是开发模式插件驱动的快速迭代面：`modes/<id>/mode.json` 声明实时扫描来源、story 分组方式、并发/批量上限、执行默认值、提示词、辅助材料、固定模板文档计划与可选 `method`（阶段 `stages` / 可执行门禁 `gates` / 角色 `roles` / 记忆与 A2A `bindings`；`a2a.roleEndpoints` 可按阶段责任角色路由通知）；`documents[].stage` 必须引用 method 声明的 stage。内置模式：`fast-sprint`（Scrum 敏捷交付）、`bdd`、`spec-driven`、`ddd`、`discovery`、`tdd`、`hybrid`（阶段级组合 Discovery→DDD→BDD→TDD→验证→DevOps）。阶段可选声明 `method` 与 `practices`，用于在同一模式内表达阶段级方法选择；`method.stageExecution: "serial"` 可按阶段断点逐段执行（`hybrid` 已启用：每阶段独立提示词/提交/阶段门禁，记录 `stageIndex/stageResults`，阶段提示词注入已完成阶段交接（摘要/commit/文档状态）与当前阶段上次阻断上下文，中间门禁阻断时保留 worktree/session，审批后继续下一阶段；未集成包可用 `facet sprint reopen --id <id> --packet <pkt> --stage <stageId> [--by who] [--note text] [--force]` 回退到指定阶段重做（worktree 默认必须干净，旧提交与旧阶段结果存入 `stageHistory` 审计，integrated/landed 冻结）；未完成阶段的包不会被 cleanup/回收/集成）。内核共用 worktree、持久 ACP 会话、额度续跑、串行集成、自动落地与 `/sprint` 看板。它不是 backlog 波次（单 change 派发走 `tide-dispatch`），也不替代 deep 车道的目标契约与厚 change（见 `tide-flow`）。
+`tide-sprint` 是开发模式插件驱动的快速迭代面：`modes/<id>/mode.json` 声明实时扫描来源、story 分组方式、并发/批量上限、执行默认值、提示词、辅助材料、固定模板文档计划与可选 `method`（阶段 `stages` / 可执行门禁 `gates` / 角色 `roles` / 记忆与 A2A `bindings`；`a2a.roleEndpoints` 可按阶段责任角色路由通知、`a2a.ownerEndpoints` 可按人工负责人路由通知（owner 端点优先于 role，通知 payload 带 `owner/ownership`，结果记 `routedBy=owner/owner/roleId/endpoint`；A2A 生命周期事件含 `packet_blocked`/`packet_failed`/`verify_failed`/`packet_ready`（进入 `awaiting_integration`）/`packet_integrated`（手动或自动集成成功）））；`documents[].stage` 必须引用 method 声明的 stage。内置模式：`fast-sprint`（Scrum 敏捷交付）、`bdd`、`spec-driven`、`ddd`、`discovery`、`tdd`、`hybrid`（阶段级组合 Discovery→DDD→BDD→TDD→验证→DevOps）。阶段可选声明 `method` 与 `practices`，用于在同一模式内表达阶段级方法选择；`method.stageExecution: "serial"` 可按阶段断点逐段执行（`hybrid` 已启用：每阶段独立提示词/提交/阶段门禁，记录 `stageIndex/stageResults`，阶段提示词注入已完成阶段交接（摘要/commit/文档状态）与当前阶段上次阻断上下文，中间门禁阻断时保留 worktree/session，审批后继续下一阶段；未集成包可用 `facet sprint reopen --id <id> --packet <pkt> --stage <stageId> [--by who] [--note text] [--force]` 回退到指定阶段重做（worktree 默认必须干净，旧提交与旧阶段结果存入 `stageHistory` 审计，integrated/landed 冻结）；未完成阶段的包不会被 cleanup/回收/集成）。内核共用 worktree、持久 ACP 会话、额度续跑、串行集成、自动落地与 `/sprint` 看板。它不是 backlog 波次（单 change 派发走 `tide-dispatch`），也不替代 deep 车道的目标契约与厚 change（见 `tide-flow`）。
 ## 何时用
 - 用户要「快速迭代 / 快捷开发模式 / 开发模式插件 / 多 story 高并发实现 / 让泵自动消耗实时缺口」。
 - 需要看泵当前开发模式、开发方法（阶段/门禁/角色）、story 如何分组成 sprint、注入了哪些辅助材料与文档计划、18 槽队列与自动落地状态。
 - 需要新增/调整一个开发模式（可用 `facet mode init <id> --from <base>` 生成 extends 最小 manifest，或在 `modes/<id>/mode.json` 声明 `extends` 继承基础模式并按 id 覆盖/追加 `materials`/`documents`/`method`；再校验并切换）。
 - 需要新增/调整公司自定义文档模板（用 `facet object-template init` 生成包 → 编辑 `blocks.schema.json`/`prompt.md` → `validate` → `publish` → 用 `show` 的 digest 固定进模式 `documents[].template`；同一对象库可被 HTTP 读面与对象实例校验共用；用户级运行态 overlay 用 `--runtime`，首次 `publish --runtime` 自动种子内置模板）。
+
+## Input
+`--mode` 缺省按当前 active 模式（未配置时默认 `fast-sprint`）推断；`--repo` 缺省当前目录；`--id` / `--packet` / `--stage` 缺省时先跑 `facet sprint status` 读取当前批次与候选包再确定。遇到多个活跃批次、多个同名模式或候选包不唯一（歧义）时，列出候选并请用户澄清/选择，不要猜。
+
 ## 一条命令
 ```bash
 facet mode list --repo .                     # 可用模式、校验状态与 active 模式
@@ -45,7 +49,7 @@ facet sprint status --id <sprintId>
 
 ## 看进度与运行态
 - 看板：`http://127.0.0.1:3155/sprint`（`#/dashboards` → Tide 快速冲刺看板）；顶部以批次 `name` 为主标题、`sprintId` 为副标题，并显示开发模式、开发方法（阶段/门禁数）、历史模式完成率与阶段效果摘要（阶段数及悬停通过/阻断/耗时）、辅助材料份数、文档计划与 Story 分组数；详情抽屉展示每个历史阶段的尝试、通过率/阻断率/失败率、平均耗时与高频阻断门禁；卡片显示每包阶段/门禁/文档进度，详情显示阶段进度、方法门禁（含 check/detail）、文档产出（路径与 present/missing/invalid/unverified，对象文档显示 instance.json 与校验错误）、记忆绑定与 A2A 上报结果。批次可用 `--name` 显式命名，否则按 `storyGroups` 自动命名；API/CLI 返回 `name` 与 `nameSource`（`explicit|auto`）。
-- 只读 API：`GET /api/tide/sprint`（`?id=<sprintId>`、`?status=running,queued`、`?view=summary`）；接口顶层含 `modeStats`（按模式汇总的历史效果，其中每个模式的 `stages` 按当前 `stageResults` 与 `stageHistory[].stageResults` 聚合 attempts/passed/blocked/failed/resolved/passRate/blockRate/failRate/avgDurationSec/topGateBlocking），`selected.modePlugin` 含 `materials`、`documents`（含 `format`）与 `method`（含 bindings），packet 带 `documents`、`stageProgress`（含阶段结果投影 `marker/summary/commitSha/gateBlocking/detail`）、`responsibility`（当前/阻断阶段责任角色与职责）、`stageIndex/stageResults/stageHistory`（阶段回退审计记录）（serial 阶段执行游标与每阶段提交/门禁结果）、`gateResults`、`documentResults`（对象文档含 `object` 校验详情）、`documentProgress`（含 `invalid`）、`gateApprovals`/`gateApprovalLog`（人工/judge 裁决记录）、`gateJudgeRuns`（judge 自动评审运行记录）/`gateResults[].judge`（裁决摘要/findings/runner）、`capabilities.approve`（当前是否暴露本地审批写面）、`capabilities.ownership`（是否暴露本地人工责任写面）、`ownership`/`ownershipLog`（人工负责人与认领/转交/接管/释放审计）、`memoryBinding`、`a2aNotification`（含 `routedBy/roleId/endpoint` 路由记录）；`selected` 与 `sprints[]` 均带 `name`/`nameSource`。
+- 只读 API：`GET /api/tide/sprint`（`?id=<sprintId>`、`?status=running,queued`、`?view=summary`）；接口顶层含 `modeStats`（按模式汇总的历史效果，其中每个模式的 `stages` 按当前 `stageResults` 与 `stageHistory[].stageResults` 聚合 attempts/passed/blocked/failed/resolved/passRate/blockRate/failRate/avgDurationSec/topGateBlocking），`selected.modePlugin` 含 `materials`、`documents`（含 `format`）与 `method`（含 bindings），packet 带 `documents`、`stageProgress`（含阶段结果投影 `marker/summary/commitSha/gateBlocking/detail`）、`responsibility`（当前/阻断阶段责任角色与职责）、`stageIndex/stageResults/stageHistory`（阶段回退审计记录）（serial 阶段执行游标与每阶段提交/门禁结果）、`gateResults`、`documentResults`（对象文档含 `object` 校验详情）、`documentProgress`（含 `invalid`）、`gateApprovals`/`gateApprovalLog`（人工/judge 裁决记录）、`gateJudgeRuns`（judge 自动评审运行记录）/`gateResults[].judge`（裁决摘要/findings/runner）、`capabilities.approve`（当前是否暴露本地审批写面）、`capabilities.ownership`（是否暴露本地人工责任写面）、`ownership`/`ownershipLog`（人工负责人与认领/转交/接管/释放审计）、`memoryBinding`、`a2aNotification`（含 `routedBy(owner|role|binding|env:*)/owner/roleId/endpoint` 路由记录）；`selected` 与 `sprints[]` 均带 `name`/`nameSource`。
 - 运行脉搏：`~/.facet/dispatch/sprint.heartbeat`（含 `devMode`/`capacity`/`freeMb`/`phase`/`record.cleanup`/`cleanup`）与 `sprint-runner.json`；模式优先级 `TIDE_DEV_MODE` / `TIDE_SPRINT_DEV_MODE` > `~/.facet/dispatch/dev-mode` > 默认 `fast-sprint`。
 ## Handle states
 - **If 模式非法/材料缺失/路径越界**：`DEV_MODE_INVALID` / `DEV_MODE_NOT_FOUND` fail-closed，不派发；修 `modes/<id>` 后重跑 `facet mode validate --repo .`。
@@ -67,5 +71,9 @@ facet sprint status --id <sprintId>
 - 开发模式只声明差异，不是新执行内核：队列/会话/集成/落地/看板保持共享；`method` 的阶段/门禁/角色/绑定由共享内核在 packet 完成与集成阶段执行，不引入第二套调度器；`documents` 固定模板引用并可在 FACET 做 file 存在/非空或 object 实例校验（template pin、schema、占位符、refs、review 状态），但不渲染模板。
 - 不在共享主树直接跑包；每个包独立 worktree，集成只在 `sprint/<id>/integration`。
 - 不回写已开始 sprint 的 `modeSnapshot`；换模式用 `facet mode use <id>` 等下一批。
+
+## Entry types
+- **模糊**（「继续迭代 / 看泵在跑什么 / 帮我选个开发模式」）→ 先跑 `facet mode show --repo .` 与 `facet sprint status`，按现场状态推荐模式或批次，再请用户确认是否切换/继续。
+- **点名**（「用 fast-sprint 跑 `--limit 3`」「reopen pkt-012 到 implement 阶段」）→ 直接执行对应 `facet sprint ...` 命令并报告结果。
 
 内部判定/flag 全表与完整操作手册见 references/sprint-internals.md（agent 用）；入口自检细节见 `tide-onboard`。
