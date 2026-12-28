@@ -68,7 +68,7 @@ manifest 关键字段（完整校验在 `lib/development-modes.js`）：
 - `execution`: `harness`、`autoIntegrate`、`autoLand`、`landRemote`、`timeoutMs`。
 - `prompt`: 角色、约束、结果标记（如 `SPRINT_RESULT`）。
 - `materials`: `[{id,title,file?|text?}]`；单份 ≤20k 字符、总计 ≤40k；`file` 必须在模式目录内，禁止路径穿越；缺失文件/非法 schema 均 fail-closed（`DEV_MODE_INVALID` / `DEV_MODE_NOT_FOUND`）。
-- `documents`: 可选 `[{id,title?,stage,required,when?,path?,template:{id,version,digest}}]`；`path` 为相对路径（可用 `{sprintId}`/`{packetId}`/`{changeId}` 占位符，禁止绝对路径/`..`）；`template.version` 必须精确 semver，`digest` 必须 `sha256:<64 lowercase hex>`；不接受 `@latest`、重复 id、非法 stage；FACET 不扫描模板注册表/不渲染，但运行时解析 path 并校验必选文档存在且非空（未声明 path 的必选文档判失败）。
+- `documents`: 可选 `[{id,title?,stage,required,when?,path?,format?:"file"|"object",template:{id,version,digest}}]`；`path` 为相对路径（可用 `{sprintId}`/`{packetId}`/`{changeId}` 占位符，禁止绝对路径/`..`）；`format` 默认 `file`，`object` 必须声明 `path` 且交付物为 `<path>/instance.json`；`template.version` 必须精确 semver，`digest` 必须 `sha256:<64 lowercase hex>`；不接受 `@latest`、重复 id、非法 stage；`objects/registry/index.json` 存在时校验每个 pin 的 id/version/digest/弃用状态（`object` 缺 registry fail-closed）；FACET 不渲染模板，file 文档校验存在非空，object 文档由 `lib/development-doc-objects.js` 走 object-template 校验。
 - `method`: 可选 `{id,name,description?,stages:[{id,title,intent,exitCriteria?}],gates?:[{id,stage,title,type:"auto"|"manual"|"judge",required,description?,check?,command?}],roles?:[{id,title,responsibility}],bindings?:{memory?:{keyBy,scope?,read?,write?},a2a?:{channel?,notifyOn?,endpoint?}}}`；auto gate 的 `check` ∈ `result-done|documents-required|verify-command|integration-verify`，也可带 shell `command`；声明 `stages` 后，`documents[].stage` 与 `gates[].stage` 必须引用已声明 stage；`bindings.memory.keyBy` 必须属于 pack-memory 的 domain key 闭集（如 `change`/`wave`），`a2a.notifyOn` ∈ `packet_blocked|packet_failed|verify_failed|packet_ready|packet_integrated`。method 不引入第二套调度器。
 
 `facet mode validate --repo .` 干跑校验所有模式（或 `--id` 单个）；`facet mode show` 返回 `summary`（不含材料全文）与 `mode`（含材料全文）；`facet mode list` 同时返回 `active` / `activeFile`。
@@ -76,8 +76,9 @@ manifest 关键字段（完整校验在 `lib/development-modes.js`）：
 快照与注入：
 
 - 规划时把模式 manifest 摘要、材料全文与 sha256、documents 与 method 写入 `sprint.modeSnapshot`，method/documents 同时计入 mode digest，可复现同一批次的规划契约。
-- `buildPacketPrompt` 把材料全文、约束、结果标记、method 的阶段/退出标准/门禁/角色、packet 文档输出路径与 fd-memory/A2A 绑定说明注入每个 packet 提示词；`packet.documents` 保存已解析路径；每个 packet 初始化 `documentResults`（pending/not_applicable）与 `gateResults`（pending）并记录 `memoryBinding`（scope/keyBy/keyValue）。
-- 运行时会话结束后 `evaluatePacketGates` 执行 auto 门禁并写 `documentResults`/`gateResults`：`result-done` 检查 DONE 且无 lastError；`documents-required` 检查所有 applicable 必选文档 present；`verify-command` 按配置执行（未配置则 skipped）；`command` 在工作树执行；`integration-verify` 留待串行集成后由 `applyIntegrationGateResults` 回写。任何 required blocking gate 失败把 packet 置 `verify_failed`，不进入集成；required manual/judge 未在 `packet.gateApprovals[gateId]` 批准时 pending 并阻断，可选 manual/judge 仅记录。
+- `buildPacketPrompt` 把材料全文、约束、结果标记、method 的阶段/退出标准/门禁/角色、packet 文档输出路径（`format=object` 时给出 `instance.json` 路径与对象文档产出规则）与 fd-memory/A2A 绑定说明注入每个 packet 提示词；`packet.documents` 保存已解析路径与 `format`；每个 packet 初始化 `documentResults`（pending/not_applicable）与 `gateResults`（pending）并记录 `memoryBinding`（scope/keyBy/keyValue）。
+- `runOnePacket` 在确保 worktree 后、会话前调用 `scaffoldObjectDocuments`：为 applicable 的 `format=object` 文档调用 object-template `initInstance` 初始化 draft `instance.json`（已有则跳过不覆盖），结果记入 `packet.documentScaffold`。
+- 运行时会话结束后 `evaluatePacketGates` 执行 auto 门禁并写 `documentResults`/`gateResults`：`result-done` 检查 DONE 且无 lastError；`documents-required` 检查所有 applicable 必选文档 `present`（file 非空；object 必须通过 `validateObjectDocument`：模板 pin 一致、blocks schema、no-placeholder、refs-resolve、status 为 review/approved，否则 `invalid` 阻断）；`verify-command` 按配置执行（未配置则 skipped）；`command` 在工作树执行；`integration-verify` 留待串行集成后由 `applyIntegrationGateResults` 回写。任何 required blocking gate 失败把 packet 置 `verify_failed`，不进入集成；required manual/judge 未在 `packet.gateApprovals[gateId]` 批准时 pending 并阻断，可选 manual/judge 仅记录。
 - `bindings.memory` 解析为 scope/key 并进入提示词；`run` 拉起子进程时设置 env `FACET_SPRINT_MEMORY_SCOPE` / `FACET_SPRINT_MEMORY_KEY_BY` / `FACET_SPRINT_MEMORY_KEY_VALUE`；`bindings.a2a` 在 `blocked`/`verify_failed`/`failed` 时调用 `maybeNotifyA2A` 发送 JSON-RPC `message/send` 到 `bindings.a2a.endpoint` 或 `FACET_A2A_ENDPOINT`（无 endpoint 记录 skipped，不阻断），结果写入 `packet.a2aNotification`。
 - `sprint.storyGroups` 聚合 `key/count/storyIds/changeIds/packetIds`；`packet.group` 标出所属分组。
 
@@ -85,18 +86,18 @@ manifest 关键字段（完整校验在 `lib/development-modes.js`）：
 
 - `sprint plan` 调用 `scanRepoGaps` 实时扫描：fast-sprint 的 `sources=["blueprints","changes"]` 会同时纳入蓝图非 verified ready 故事和活跃 `openspec/changes/*/tasks.md` 缺口，不需要额外 `--include-changes`。
 - 默认按 `groupBy=blueprint` 轮转选取（`round-robin`），避免 18 个会话都落在同一蓝图；fast-sprint 默认 `capacity=18`、`limit=200`。
-- 默认跳过同一 sprint 库中已被其它记录覆盖的候选（`queued/running/awaiting_integration/integrated/no_changes/blocked/failed/needs_attention`）；`interrupted` 不跳过，下一批可用新 worktree 重跑同一缺口；`merge_conflict` / `verify_failed` 也在后续批次新鲜重跑，但按候选累计失败次数有界（默认最多 2 次，`FACET_SPRINT_ATTENTION_REPLAN_RETRIES` 可调，达到上限后停止自动重入）；`--include-planned` 绕过去重。
+- 默认跳过同一 sprint 库中已被其它记录覆盖的候选（`queued/running/awaiting_integration/integrated/no_changes/blocked/failed/needs_attention`），去重按 `record.repoRoot` 隔离；`interrupted` 不跳过，下一批可用新 worktree 重跑同一缺口；`merge_conflict` / `verify_failed` 也在后续批次新鲜重跑，但按候选累计失败次数有界（默认最多 2 次，`FACET_SPRINT_ATTENTION_REPLAN_RETRIES` 可调，达到上限后停止自动重入）；`--include-planned` 绕过去重。`integrated` 以落地证明（`packet.landedAt/landedSha` 或记录级成功 `landedSha`）为准：`lastLandError` 批次中未落地的 `integrated` 会释放回规划并注入 `prior.landFailed` 提示；已落地 `integrated`/`no_changes` 但仍在实时缺口扫描中的候选默认获得 1 次收口包（`prior.closure`，`FACET_SPRINT_CLOSURE_PASSES` 默认 1，设 0 关闭），提示词要求 change 补完/归档、story 补可执行证据 change 并登记 `links.changes`（禁止手改 `status: verified`），收口包落地后仍命中则重新跳过。
 - 每个 packet 记录 `objective/evidence/scope/acceptance/changedFiles/group/materials/documents` 等；sprint 记录在 `~/.facet/sprint/<sprintId>.json`（`--dir` 可改）。
 - 批次名称：`sprintId` 是机器主键；`--name <label>` 可选写入 `sprint.name`（空白压缩、截断 80 字）。未显式命名时读取面动态推导（不迁移历史）：`storyGroups` ≤3 组用 `、` 拼标题（单个最多 28 字），>3 组取前两 + ` 等 N 个分组`，无分组回退 `<模式名> · MM-DD HH:mm`；`plan/list/show/status` 与 API 输出 `name` 与 `nameSource`（`explicit` / `auto`）。
 - 工作包状态机：`queued` → `running` → `awaiting_integration`（有提交）/ `no_changes` / `blocked` / `failed` / `interrupted`；集成后 `integrated` / `merge_conflict` / `verify_failed` / `needs_attention`。sprint 级状态含 `paused_low_disk`、`paused_systemic_acp`。
 - 磁盘保护：建新 worktree 前检查可用磁盘（`FACET_SPRINT_MIN_FREE_MB` 默认 3000MB），不足时先回收终态/失败干净/孤儿 worktree（保留分支/commit 与 `worktreeRemovedAt` 记账），有在跑会话时等待其完成再回收；仍不足进入 `paused_low_disk` 保留 `queued`。
 - 系统级 ACP 熔断：窗口内系统级错误（如 `ACP "invalid argument"`、MCP readiness 超时）达到阈值即停止派发、修剪 Doubao CLI 本地存储、置 `paused_systemic_acp`；supervisor 冷却后复用同 sprint 续跑。瞬态错误退避重试，有 session 时同会话发「继续」。
-- 自动集成/落地：完成包进入 `sprint/<id>/integration` 串行集成（`git diff --check` + 可选 `--verify-command`，失败回滚该包）；冲突默认从最新集成分支重试一次；`merge_conflict`/`verify_failed` 可在后续批次按候选有界自动重入（默认 2 次），或 `sprint run --force/--only` 手工重跑（新分支 `<branch>-r<n>`/新 worktree，保留 `retryHistory`/`manualRetries`）；`--auto-land` / `sprint land` 以显式 refspec fetch 远端 main，在独立 landing worktree 合并并 push（main 并发推进最多重试 4 次），失败写 `integration.lastLandError` 且保留集成分支。
+- 自动集成/落地：完成包进入 `sprint/<id>/integration` 串行集成（`git diff --check` + 可选 `--verify-command`，失败回滚该包）；冲突默认从最新集成分支重试一次；`merge_conflict`/`verify_failed` 可在后续批次按候选有界自动重入（默认 2 次），或 `sprint run --force/--only` 手工重跑（新分支 `<branch>-r<n>`/新 worktree，保留 `retryHistory`/`manualRetries`）；`--auto-land` / `sprint land` 以显式 refspec fetch 远端 main，在独立 landing worktree 合并并 push（main 并发推进最多重试 4 次），成功给已集成包写 `landedAt/landedSha`；失败写 `integration.lastLandError` 且保留集成分支，未落地 `integrated` 包保持 `partially_integrated` 并由下一批自动释放重做（`prior.landFailed`）。
 
 ## 5. 运行态与看板
 
 - 常驻泵：`scripts/tide-launch.sh` → `scripts/tide-sprint-supervisor.mjs`（`pump-mode=sprint` 时保持单实例 `facet sprint loop`）；supervisor 读取 active devMode 并传 `--mode <devMode>`，写 `sprint.heartbeat`（`devMode`/`capacity`/`limit`/`freeMb`/`minFreeMb`/`phase`）、`sprint-runner.json`。
-- 看板：`http://127.0.0.1:3155/sprint`（`#/dashboards` → Tide 快速冲刺看板），5 秒刷新；顶部以批次 `name` 为主标题、`sprintId` 为副标题，并展示开发模式/开发方法（阶段/门禁数）/辅助材料份数/文档计划/Story 分组数；卡片显示每包 `阶段 done/total · 门禁 ok/required · 文档 present/required`，详情抽屉展示阶段进度、方法门禁（含 check/detail/状态）、文档产出（路径 + present/missing/unverified）、分组、注入材料、记忆绑定与 A2A 上报；运行脉搏展示 `devMode`。
+- 看板：`http://127.0.0.1:3155/sprint`（`#/dashboards` → Tide 快速冲刺看板），5 秒刷新；顶部以批次 `name` 为主标题、`sprintId` 为副标题，并展示开发模式/开发方法（阶段/门禁数）/辅助材料份数/文档计划/Story 分组数；卡片显示每包 `阶段 done/total · 门禁 ok/required · 文档 present/required`，详情抽屉展示阶段进度、方法门禁（含 check/detail/状态）、文档产出（路径 + present/missing/invalid/unverified，对象文档标注“对象实例”并展示校验错误）、分组、注入材料、记忆绑定与 A2A 上报；运行脉搏展示 `devMode`。
 - 只读 API：`GET /api/tide/sprint`（loopback 直接读，hosted 需登录）。参数：`?id=<sprintId>`、`?status=running,queued`、`?column=running|queued|done|attention`、`?view=summary`。响应：`selected`（含 `sprintId/name/nameSource/mode/modePlugin[含 method+bindings]/modeSnapshot?/storyGroups/packets[]`）、`sprints[]`（含 `sprintId/name/nameSource`）、`pipeline[]`、`runtime`（`pumpMode/devMode/heartbeat/phase/capacity/freeMb/minFreeMb/supervisor/runner/logTail`）、`guide`（含 `cli.modes/modeRecommend/modeUse/modeValidate`）；每个 packet 投影 `stageProgress`/`stageSummary`、`gateResults`/`gateProgress`、`documentResults`/`documentProgress`（旧记录缺 documents 时回退 modePlugin.documents 标 pending/unverified），`view=summary` 也带这些字段。
 - 心跳文件：`~/.facet/dispatch/sprint.heartbeat`（`TIDE_DISPATCH_DIR` 可改）；日志 `/tmp/tide-sprint-supervisor.log`、`/tmp/tide-sprint-loop.log`（可用 env 覆盖）。
 
@@ -107,12 +108,12 @@ manifest 关键字段（完整校验在 `lib/development-modes.js`）：
 | 模式 id 不存在 | `DEV_MODE_NOT_FOUND` | `facet mode list --repo .` 查可用 id；确认仓库有 `modes/<id>/mode.json` |
 | manifest/材料越界/缺失/超长/documents 未固定模板/method 非法 stage 或 gate | `DEV_MODE_INVALID` | 修 `modes/<id>/mode.json` / `materials/`；`facet mode validate --repo .` 绿后再 `facet mode use <id>` |
 | 模式切换后当前批次没变 | 当前 sprint 的 `modeSnapshot` 固定 | 当前批次继续用旧快照；下一批自动用新 devMode，不手改 sprint JSON |
-| 包完成但未进入集成 | `verify_failed` + `gateResults` blocking | 看 `lastError` 与失败 gate：补齐必选文档（`docs/tide/sprints/<sprintId>/<packetId>-*.md` 且非空）、修验证命令/自定义 command、批准 required manual/judge gate；`--force --only <pkt>` 重跑 |
+| 包完成但未进入集成 | `verify_failed` + `gateResults` blocking | 看 `lastError`/`gateResults`/`documentResults`：file 文档补齐非空，object 文档补全 `<path>/instance.json` 的 blocks 并把 `status` 设为 `review`/`approved`（或修复模板 pin/refs/占位符）、修验证命令/自定义 command、批准 required manual/judge gate；`--force --only <pkt>` 重跑 |
 | 无任务可派 | `reason: "no gaps"` | 确认蓝图/活跃 change 缺口；supervisor 冷却后再扫 |
 | 磁盘不足 | `paused_low_disk` | `facet sprint cleanup --id <id>` 回收终态 worktree，等待在跑会话收尾；不要删 sprint 记录 |
 | 系统级 ACP 失败 | `paused_systemic_acp` | supervisor 自动修剪本地存储并冷却重试；检查 `/tmp/tide-sprint-loop.log` 与 Doubao CLI storage |
 | 合并冲突 | `merge_conflict` | 自动重试一次后仍冲突进入需关注；后续批次按候选有界自动重入（默认 2 次），或 `facet sprint run --id <sprintId> --force --only <pkt> ...` 手工在最新集成分支重跑（新分支 `<branch>-r<n>` / 新 worktree，记 `retryHistory`/`manualRetries`） |
-| 落 main 失败 | `integration.lastLandError` | 集成分支保留；`facet sprint land --id <sprintId>` 重试 |
+| 落 main 失败 | `integration.lastLandError`；未落地 integrated 包 `landedAt=null` | 集成分支保留；sprint 状态为 `partially_integrated`，下一批规划会自动释放未落地候选重做（`prior.landFailed`），也可 `facet sprint land --id <sprintId>` 重试 |
 | 包中断/超时 | `interrupted` | runner 重启时复用 worktree/session 续跑；下一批也会重新规划同一缺口 |
 
 ## 7. 验证命令

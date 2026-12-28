@@ -16,6 +16,8 @@
 
 import pg from "pg";
 import { platformPgUrl } from "../../lib/platform-pg-url.js";
+import { facetPgUrl } from "../../lib/facet-pg-store.js";
+import { zhiyuPgUrl } from "../../lib/zhiyu-pg-store.js";
 import { fetchWithTimeout } from "../../lib/fetch-with-timeout.js";
 
 export const DOMAIN_OPS_PATHS = Object.freeze([
@@ -34,17 +36,29 @@ function isoNow(now) {
   return new Date(nowMs(now)).toISOString();
 }
 
-function ageDays(ts, now) {
+function toMs(ts) {
   if (ts == null) return null;
-  const ms = typeof ts === "number" ? ts : Date.parse(String(ts));
-  if (!Number.isFinite(ms)) return null;
+  if (typeof ts === "number") return Number.isFinite(ts) ? ts : null;
+  const s = String(ts).trim();
+  // PostgreSQL bigint 经 pg 驱动返回字符串（如 max(at_ms)::bigint）；纯数字串按
+  // epoch 毫秒解析，不能交给 Date.parse（会得到 NaN → 误报「暂无事件」）。
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  }
+  const d = Date.parse(s);
+  return Number.isFinite(d) ? d : null;
+}
+
+function ageDays(ts, now) {
+  const ms = toMs(ts);
+  if (ms == null) return null;
   return Math.max(0, Math.round(((nowMs(now) - ms) / DAY_MS) * 10) / 10);
 }
 
 function fmtDate(ts) {
-  if (ts == null) return null;
-  const ms = typeof ts === "number" ? ts : Date.parse(String(ts));
-  if (!Number.isFinite(ms)) return null;
+  const ms = toMs(ts);
+  if (ms == null) return null;
   return new Date(ms).toISOString().slice(0, 10);
 }
 
@@ -105,8 +119,8 @@ function metric(id, label, value, status, threshold, source) {
 
 // ── Platform DB access (read-only; one short-lived client per request) ──────
 
-async function withPlatformDb(fn) {
-  const url = platformPgUrl();
+async function withDb(fn, resolveUrl) {
+  const url = resolveUrl();
   if (!url) throw Object.assign(new Error("platform database not configured"), { code: "PG_UNCONFIGURED" });
   const client = new pg.Client({ connectionString: url });
   await client.connect();
@@ -115,6 +129,17 @@ async function withPlatformDb(fn) {
   } finally {
     await client.end().catch(() => {});
   }
+}
+
+// 智语 / 营销在部署形态上可以落在同一个 platform 库，也可以按组件逻辑隔离
+// 到独立库（本机单 PG 实例上的 zhiyu / facet 库）。解析顺序先看专属库
+// URL，再回退 platform 库（hosted 单库形态）。
+async function withZhiyuDb(fn) {
+  return withDb(fn, () => zhiyuPgUrl() || platformPgUrl());
+}
+
+async function withMarketingDb(fn) {
+  return withDb(fn, () => platformPgUrl() || facetPgUrl());
 }
 
 const ZHIYU_STATS_SQL = `
@@ -462,24 +487,24 @@ export function registerDomainOpsRoutes(app, ctx = {}) {
   };
 
   app.get("/api/solution/serious-social/ops", wrap(async (_req, res) => {
-    const { out, ms } = await timed(() => withPlatformDb(async (c) => readZhiyuStats((sql) => c.query(sql))));
+    const { out, ms } = await timed(() => withZhiyuDb(async (c) => readZhiyuStats((sql) => c.query(sql))));
     res.json(buildSeriousSocialOps({ stats: out, dbMs: ms, now }));
   }));
 
   app.get("/api/solution/yizuo-platform/ops", wrap(async (_req, res) => {
-    const { out, ms } = await timed(() => withPlatformDb(async (c) => readZhiyuStats((sql) => c.query(sql))));
+    const { out, ms } = await timed(() => withZhiyuDb(async (c) => readZhiyuStats((sql) => c.query(sql))));
     res.json(buildYizuoPlatformOps({ stats: out, dbMs: ms, now }));
   }));
 
   app.get("/api/solution/marketing/ops", wrap(async (_req, res) => {
-    const { out, ms } = await timed(() => withPlatformDb((c) => readMarketingStats(c, now)));
+    const { out, ms } = await timed(() => withMarketingDb((c) => readMarketingStats(c, now)));
     res.json(buildMarketingOps({ stats: out, dbMs: ms, now }));
   }));
 
   app.get("/api/solution/wanxing/ops", wrap(async (_req, res) => {
     const base = String(process.env.WANXING_FACADE_URL || "https://wanxing.finddatatech.cloud").replace(/\/+$/, "");
     const { out, ms } = await timed(async () => {
-      const r = await fetchWithTimeout(`${base}/api/wanxing/v1/ops/overview`, { method: "GET" }, { timeoutMs: 15_000, env: process.env, fetchImpl });
+      const r = await fetchWithTimeout(`${base}/api/wanxing/v1/ops/overview`, { method: "GET" }, { timeoutMs: 30_000, env: process.env, fetchImpl });
       if (!r.ok) throw new Error(`wanxing overview ${r.status}`);
       const body = await r.json();
       if (body?.schema !== "wanxing.ops-overview/v1") throw new Error("wanxing overview schema mismatch");
