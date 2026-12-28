@@ -24,7 +24,7 @@ import {
   validatePolicy,
 } from "../lib/rbac-decision.js";
 import { parseRolePrincipalId, roleScopeReport, validateRoleDeclaration } from "../lib/rbac-roles.js";
-import { effectiveToolFace, evaluateToolCall, patternMatchesTool } from "../lib/rbac-toolface.js";
+import { declaredToolFaceInputs, effectiveToolFace, evaluateToolCall, patternMatchesTool } from "../lib/rbac-toolface.js";
 import { evaluateDirAccess } from "../lib/rbac-directory.js";
 import { mcpToolsForPrincipal, projectViews } from "../lib/rbac-projection.js";
 import { RESOURCE_CATALOG } from "../lib/rbac-resource-catalog.js";
@@ -655,7 +655,7 @@ function decisionContextFromBody(body, { principal = null, resource = null, chan
 }
 
 /** HTTP 面：策略与决策的读写。Anonymous 401（与 overview/role-prefs 同规）。 */
-export function registerRbacRoutes(app, { resolveUser, store, actorOf = null, getSessionSnapshots = null } = {}) {
+export function registerRbacRoutes(app, { resolveUser, store, actorOf = null, getSessionSnapshots = null, getInstalledPack = null } = {}) {
   if (!store) throw new TypeError("registerRbacRoutes requires a store");
   const actor = (req) => {
     if (typeof actorOf === "function") return actorOf(req);
@@ -708,19 +708,41 @@ export function registerRbacRoutes(app, { resolveUser, store, actorOf = null, ge
       // 岗位声明只能是团队授权的子集，超出条目逐条点名拒收，不静默截断。
       if (policy.principal?.kind === "role") {
         const parsed = parseRolePrincipalId(policy.principal.id);
-        const teamId = body.teamId || parsed.teamId;
-        if (teamId && !parsed.teamId) policy.principal = { ...policy.principal, id: `${teamId}:${parsed.roleId}` };
-        if (teamId) {
-          const policies = await store.livePolicies();
-          const check = validateRoleDeclaration({ policies, teamId, declaration: policy });
-          if (!check.ok) {
-            return res.status(400).json({
-              ok: false,
-              code: "ROLE_OUT_OF_TEAM_SCOPE",
-              error: `岗位声明超出团队 ${teamId} 的授权范围：${check.violations.map((v) => `${v.action} ${v.resource}`).join("、")}`,
-              violations: check.violations,
-            });
-          }
+        const bodyTeamId = typeof body.teamId === "string" && body.teamId.trim() ? body.teamId.trim() : null;
+        if (!parsed.roleId) {
+          return res.status(400).json({
+            ok: false,
+            code: "ROLE_PRINCIPAL_INVALID",
+            error: "岗位声明 principal.id 必须形如 <teamId>:<roleId> 或 <roleId>（并配请求体 teamId）",
+          });
+        }
+        if (parsed.teamId && bodyTeamId && parsed.teamId !== bodyTeamId) {
+          return res.status(400).json({
+            ok: false,
+            code: "ROLE_TEAM_MISMATCH",
+            error: `岗位声明 principal.id 的团队 ${parsed.teamId} 与请求体 teamId ${bodyTeamId} 不一致`,
+          });
+        }
+        const teamId = parsed.teamId || bodyTeamId;
+        // 无团队约束的岗位声明会被 principalMatches 跨团队匹配，等于绕开「岗位 ⊆ 团队」；
+        // 保存面直接拒收，要求调用方给出所属团队（前缀或 body.teamId）。
+        if (!teamId) {
+          return res.status(400).json({
+            ok: false,
+            code: "ROLE_TEAM_REQUIRED",
+            error: "岗位声明必须带团队前缀（<teamId>:<roleId>）或在请求体提供 teamId：无法对拍团队授权，拒收",
+          });
+        }
+        if (!parsed.teamId) policy.principal = { ...policy.principal, id: `${teamId}:${parsed.roleId}` };
+        const policies = await store.livePolicies();
+        const check = validateRoleDeclaration({ policies, teamId, declaration: policy });
+        if (!check.ok) {
+          return res.status(400).json({
+            ok: false,
+            code: "ROLE_OUT_OF_TEAM_SCOPE",
+            error: `岗位声明超出团队 ${teamId} 的授权范围：${check.violations.map((v) => `${v.action} ${v.resource}`).join("、")}`,
+            violations: check.violations,
+          });
         }
       }
       const saved = await store.upsertPolicy(policy, { actor: actor(req) });
@@ -981,28 +1003,54 @@ export function registerRbacRoutes(app, { resolveUser, store, actorOf = null, ge
   });
 
   // 生效工具面：pack ∩ persona ∩ 策略（团队/岗位）取交集，附带一次可选调用裁决。
+  // 带 packId（可配 agentId）时，manifest 侧的两层由「已安装 pack 的 manifest」推导
+  // （declaredToolFaceInputs）—— 安装到 workspace 之后直接读这个岗位的生效面，不必
+  // 调用方手拼数组；pack 未安装 / 岗位不在包里 → 404，不静默当成「未声明」放宽。
   app.post("/api/rbac/toolface", async (req, res) => {
     if (!requireUser(req, res)) return;
     const body = req.body && typeof req.body === "object" ? req.body : {};
     try {
       const principal = body.principal ?? principalFromRequest(req, resolveUser);
       const policies = await store.livePolicies();
+      let packAllowTools = body.packAllowTools;
+      let personaTools = body.personaTools;
+      let installed = null;
+      if (typeof body.packId === "string" && body.packId) {
+        if (typeof getInstalledPack !== "function") {
+          return res.status(503).json({ ok: false, code: "PACK_STORE_UNAVAILABLE", error: "当前部署未注入已安装 pack 读面" });
+        }
+        const pack = getInstalledPack(body.packId);
+        if (!pack?.manifest) {
+          return res.status(404).json({ ok: false, code: "PACK_NOT_INSTALLED", error: `pack 未安装：${body.packId}` });
+        }
+        let agent = null;
+        if (typeof body.agentId === "string" && body.agentId) {
+          agent = (Array.isArray(pack.manifest.agents) ? pack.manifest.agents : []).find((a) => a?.id === body.agentId) ?? null;
+          if (!agent) {
+            return res.status(404).json({ ok: false, code: "AGENT_NOT_FOUND", error: `pack ${body.packId} 里没有岗位 ${body.agentId}` });
+          }
+        }
+        const derived = declaredToolFaceInputs(pack.manifest, agent);
+        packAllowTools = derived.packAllowTools;
+        personaTools = derived.personaTools;
+        installed = { packId: pack.packId ?? body.packId, version: pack.version ?? null, agentId: agent?.id ?? null };
+      }
       const face = effectiveToolFace({
-        packAllowTools: body.packAllowTools,
-        personaTools: body.personaTools,
+        packAllowTools,
+        personaTools,
         policies,
         principal,
         extraLayers: body.extraLayers,
       });
-      const out = { ok: true, principal, face };
+      const out = { ok: true, principal, face, ...(installed ? { installed } : {}) };
       if (typeof body.tool === "string" && body.tool) {
         const compiled = evaluateToolCall({
           principal,
           tool: body.tool,
           policies,
-          pack: { allowTools: body.packAllowTools, requiredGroups: body.requiredGroups },
+          pack: { allowTools: packAllowTools, requiredGroups: body.requiredGroups },
           accountGroups: body.accountGroups,
-          persona: { tools: body.personaTools },
+          persona: { tools: personaTools },
           extraLayers: body.extraLayers,
         });
         out.call = {
