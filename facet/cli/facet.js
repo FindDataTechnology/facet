@@ -1308,10 +1308,10 @@ export const COMMANDS = [
   {
     name: "mode",
     summary: "开发模式插件（tide-development-mode/1）：模式声明 sprint 规划来源、story 分组、辅助材料、文档计划与可选 method（阶段/门禁/角色），内核共享执行/集成/看板；可切换泵当前生效模式",
-    usage: "  facet mode <list|show|validate|use> [options]",
+    usage: "  facet mode <list|show|validate|recommend|stats|use|init> [options]",
     usageLines: [
-      "  facet mode <list|show|validate|use> [options]",
-      "                          # 列出/查看/校验/切换开发模式插件；输出单行 JSON",
+      "  facet mode <list|show|validate|recommend|stats|use|init> [options]",
+      "                          # 列出/查看/校验/推荐/统计/切换/脚手架开发模式插件；输出单行 JSON",
     ],
     flags: [
       { flag: "--repo <dir>", desc: "仓库根目录（默认当前目录；从 <repo>/modes/<id>/mode.json 读取）" },
@@ -1320,6 +1320,11 @@ export const COMMANDS = [
       { flag: "--file <path>", desc: "use/list/show 的 active 模式文件（默认 ~/.facet/dispatch/dev-mode，支持 TIDE_DISPATCH_DIR）" },
       { flag: "--sprint-dir <dir>", desc: "recommend/stats 读取历史 sprint 记录的目录（默认 ~/.facet/sprint 或 FACET_SPRINT_DIR）" },
       { flag: "--no-history", desc: "recommend 不读取历史 sprint 效果统计，只用关键词/来源评分" },
+      { flag: "--from <baseId>", desc: "init 指定继承的基础模式（默认 fast-sprint），生成 extends 最小 manifest" },
+      { flag: "--name <text>", desc: "init 设置自定义模式名称" },
+      { flag: "--description <text>", desc: "init 设置自定义模式描述" },
+      { flag: "--version <ver>", desc: "init 设置模式版本（默认 0.1.0）" },
+      { flag: "--force", desc: "init 覆盖已存在的同名模式 manifest" },
       { flag: "--json", desc: "结构化输出（默认也为单行 JSON）" },
     ],
     subcommands: [
@@ -1329,6 +1334,7 @@ export const COMMANDS = [
       { name: "recommend", summary: "按目标描述与历史 sprint 效果给内置模式排序建议（选择权交给 AI/客户）" },
       { name: "stats", summary: "按模式汇总历史 sprint 完成率、重试率、平均耗时、文档问题与门禁失败" },
       { name: "use", summary: "校验模式后写入 active 模式文件（~/.facet/dispatch/dev-mode），泵下一拍生效；none 关闭模式注入" },
+      { name: "init", summary: "基于现有模式脚手架自定义模式（写 extends 最小 manifest，继承后校验）" },
     ],
     exitCodes: {"0":"成功","1":"执行或校验失败","2":"未知子命令 / 参数缺失"},
     examples: [
@@ -1338,9 +1344,53 @@ export const COMMANDS = [
       "facet mode recommend --goal \"做领域建模和限界上下文\" --repo .",
       "facet mode stats --sprint-dir ~/.facet/sprint",
       "facet mode use fast-sprint --repo .",
+      "facet mode init acme-ability --from hybrid --name \"Acme 能力建设\" --repo .",
     ],
     details: [
-      "开发模式插件目录：modes/<id>/mode.json + 辅助材料文件；schema=tide-development-mode/1。内置模式：fast-sprint（Scrum）、bdd、spec-driven、ddd、discovery、tdd、hybrid（阶段级方法组合）。manifest 可声明 documents（固定 template id/version/digest，可选输出 path 与 format=file|object；对象文档启动时初始化 instance.json 并用 object-template 校验模板 pin/blocks schema/占位符/refs/review 状态，file 文档校验存在且非空）与 method（id/name/description/stages/gates/roles/bindings；auto 门禁 check=result-done|documents-required|documents-stage|verify-command|integration-verify 或 shell command（documents-stage 只检查 gate.stage 上的必选文档）；bindings 绑定 fd-memory keyBy/scope 与 A2A channel/notifyOn；documents[].stage 必须引用 method.stages 之一）；method 随 modeSnapshot 固定、注入工作包提示词并在 packet 完成与集成阶段执行，同时投影到 /api/tide/sprint 与 /sprint 看板（stageProgress/gateResults/documentResults）。facet sprint plan/loop 默认加载 fast-sprint 模式（仓库无 modes/ 时回退旧行为），--mode <id> 指定其他模式，--mode recommend|auto --goal \"...\" 按目标自动推荐，--mode none 显式关闭。模式选择同步写入 ~/.facet/dispatch/dev-mode（TIDE_DEV_MODE / TIDE_SPRINT_DEV_MODE 优先），供 tide-sprint-supervisor 与 /sprint 看板读取；对应技能见 tide-guide 的 tide-sprint。",
+      "开发模式插件目录：modes/<id>/mode.json + 辅助材料文件；schema=tide-development-mode/1。自定义模式可声明可选 extends=<baseId> 继承基础模式：planning/execution/prompt 浅合并，materials/documents/method stages/gates/roles 按 id 覆盖或追加、新条目追加，bindings 递归合并；快照带 extends/lineage 继承链并在看板展示；继承环/缺基础/越界材料 fail-closed；可用 `facet mode init <id> --from <base>` 生成最小 extends manifest。内置模式：fast-sprint（Scrum）、bdd、spec-driven、ddd、discovery、tdd、hybrid（阶段级方法组合）。manifest 可声明 documents（固定 template id/version/digest，可选输出 path 与 format=file|object；对象文档启动时初始化 instance.json 并用 object-template 校验模板 pin/blocks schema/占位符/refs/review 状态，file 文档校验存在且非空）与 method（id/name/description/stages/gates/roles/bindings；auto 门禁 check=result-done|documents-required|documents-stage|verify-command|integration-verify 或 shell command（documents-stage 只检查 gate.stage 上的必选文档）；bindings 绑定 fd-memory keyBy/scope 与 A2A channel/notifyOn；documents[].stage 必须引用 method.stages 之一）；method 随 modeSnapshot 固定、注入工作包提示词并在 packet 完成与集成阶段执行，同时投影到 /api/tide/sprint 与 /sprint 看板（stageProgress/gateResults/documentResults）。facet sprint plan/loop 默认加载 fast-sprint 模式（仓库无 modes/ 时回退旧行为），--mode <id> 指定其他模式，--mode recommend|auto --goal \"...\" 按目标自动推荐，--mode none 显式关闭。模式选择同步写入 ~/.facet/dispatch/dev-mode（TIDE_DEV_MODE / TIDE_SPRINT_DEV_MODE 优先），供 tide-sprint-supervisor 与 /sprint 看板读取；对应技能见 tide-guide 的 tide-sprint。",
+    ],
+  },
+  {
+    name: "object-template",
+    summary: "对象模板作者面（object-template/1）：脚手架、校验、不可变发布、列表、查看、版本差异与废弃替换；公司可自定义文档模板并由开发模式 documents[].template 固定引用",
+    usage: "  facet object-template <init|validate|publish|list|show|diff|replace> [options]",
+    usageLines: [
+      "  facet object-template <init|validate|publish|list|show|diff|replace> [options]",
+      "                          # 在公司/仓库对象库 objects/ 中制作并发布可追溯、不可变的自定义模板；输出单行 JSON",
+    ],
+    flags: [
+      { flag: "--root <dir>", desc: "对象库根目录（含 registry/index.json 与 templates/；默认 --repo 时取 <repo>/objects，否则 FACET_OBJECTS_ROOT 或 <cwd>/objects）" },
+      { flag: "--repo <dir>", desc: "仓库根目录（对象库为 <repo>/objects，与 mode 校验/对象文档落盘使用同一注册表）" },
+      { flag: "--version <ver>", desc: "init: 模板版本（X.Y.Z，默认 1.0.0）；发布后不可原地修改，需提升版本" },
+      { flag: "--kind <kind>", desc: "init: 模板 kind（小写字母/数字/连字符，默认与 id 相同）" },
+      { flag: "--object-type <type>", desc: "init: 对象类型（默认 document）" },
+      { flag: "--title <text>", desc: "init: 模板标题（默认 id）" },
+      { flag: "--description <text>", desc: "init: 模板描述" },
+      { flag: "--dir <dir>", desc: "validate/publish 的模板包目录（也可用位置参数）" },
+      { flag: "--all", desc: "validate 全量检查模板作者层：已发布模板完整性/摘要、templates 未发布孤儿" },
+      { flag: "--deep", desc: "配合 validate --all：额外检查 instances 实例 refs/结构与 modes 文档计划" },
+      { flag: "--force", desc: "init 覆盖已存在的模板包目录（谨慎：已发布版本应提升版本而不是覆盖）" },
+      { flag: "--json", desc: "结构化输出（默认也为单行 JSON）" },
+    ],
+    subcommands: [
+      { name: "init", summary: "在对象库 templates/<id>/<version>/ 脚手架 template.json + blocks.schema.json + prompt.md，并立即校验可发布" },
+      { name: "validate", summary: "校验单个模板包目录、对象库中已发布的 id@version、或 --all 模板完整性（--deep 追加 instances/modes）" },
+      { name: "publish", summary: "校验模板包并写入 registry/index.json（同版本同内容幂等，同版本不同内容拒绝）" },
+      { name: "list", summary: "列出对象库中已发布模板版本及 active/deprecated 状态" },
+      { name: "show", summary: "按 id[@version|@latest] 查看模板 manifest、摘要与文件清单" },
+      { name: "diff", summary: "对比两个模板版本的文件与 blocks 必填/可选字段变化" },
+      { name: "replace", summary: "将旧模板版本标记 deprecated 并记录 replacedBy 新版本（实例升级与模式迁移可追踪）" },
+    ],
+    exitCodes: { "0": "成功", "1": "校验/发布失败", "2": "未知子命令 / 参数缺失" },
+    examples: [
+      "facet object-template init doc-company-adr --title \"公司架构决策记录\" --repo .",
+      "facet object-template validate --all --repo .",
+      "facet object-template publish objects/templates/doc-company-adr/1.0.0 --repo .",
+      "facet object-template show doc-company-adr@1.0.0 --repo .",
+      "facet object-template diff doc-company-adr@1.0.0 doc-company-adr@1.1.0 --repo .",
+    ],
+    details: [
+      "对象库根解析顺序：--root > <--repo>/objects > FACET_OBJECTS_ROOT > <cwd>/objects；Tide 开发模式的 documents[].template 以固定 {id, version, digest} 引用同一对象库，mode validate 会核对摘要与弃用状态。推荐流程：init 生成包 → 编辑 blocks.schema.json/prompt.md → validate <dir> → publish <dir> → 在 modes/<id>/mode.json 的 documents 中按 show 输出的 digest 固定模板并设 format=object。模板包以 Git 管理工作树内的 objects/，发布后的版本内容不可变；升级请提升版本并可用 replace 标记旧版本弃用。",
     ],
   },
   {
@@ -8033,8 +8083,8 @@ const ACP_HONORS_META_SYSTEM_PROMPT = new Set(["claude", "acp"]);
 // type:"http" rows (Claude Code >= 2.1.328; verified 2.1.337), doubao's ACP is
 // stdio-only (rejects type:"http", verified 2026-12-10) and is bridged through
 // supergateway → 本地 http-mcp-stdio-bridge script instead of being skipped (add-doubao-mcp-parity D1).
-function promptForHarness(prompt, systemPrompt, harness) {
-  if (!systemPrompt || ACP_HONORS_META_SYSTEM_PROMPT.has(harness)) return prompt;
+export function promptForHarness(prompt, systemPrompt, harness, { inject = true } = {}) {
+  if (!inject || !systemPrompt || ACP_HONORS_META_SYSTEM_PROMPT.has(harness)) return prompt;
   return `${systemPrompt}\n\n---\n\n${prompt}`;
 }
 
@@ -8477,8 +8527,13 @@ async function chatRun(opts) {
   let acpAgent = null;
   let acpSessionId = null; // the id usable for --resume (acp path only)
   let packMcpRows = []; // hoisted: the turn-time ACP_MCP_START_FAILED hint names these rows
+  const wantSession = acp ? resolveChatSessionId(work, opts.resume) : null;
+  // Harnesses that ignore `_meta.systemPrompt.append` receive the system prompt
+  // in the prompt TEXT once — on the first turn of a NEW session only. A resumed
+  // session already carries it in prior history; re-prepending on `--resume` /
+  // "继续" would duplicate the coordinator/persona block on every follow-up.
+  let systemPromptPending = Boolean(sessionSystemPrompt) && !wantSession;
   if (acp) {
-    const wantSession = resolveChatSessionId(work, opts.resume);
     // Pack MCP rows come from the ONE plan computed above: verbatim
     // `acpPackMcpServers` rows for http harnesses, http-mcp-stdio-bridge rows
     // for doubao, [] when nothing resolved upstream (D3: never guess).
@@ -8523,7 +8578,8 @@ async function chatRun(opts) {
       const started = Date.now();
       let result;
       try {
-        result = await session.turn(acp ? promptForHarness(String(opts.prompt), sessionSystemPrompt, acpHarness) : String(opts.prompt));
+        result = await session.turn(acp ? promptForHarness(String(opts.prompt), sessionSystemPrompt, acpHarness, { inject: systemPromptPending }) : String(opts.prompt));
+        systemPromptPending = false;
       } catch (err) {
         // ACP handshake (session/new) is lazy — it happens inside the first
         // turn, so the doubao MCP-helper failure lands HERE, not in
@@ -8581,7 +8637,8 @@ async function chatRun(opts) {
         if (line === "/exit" || line === "/quit") break;
         let result;
         try {
-          result = await session.turn(acp ? promptForHarness(line, sessionSystemPrompt, acpHarness) : line);
+          result = await session.turn(acp ? promptForHarness(line, sessionSystemPrompt, acpHarness, { inject: systemPromptPending }) : line);
+          systemPromptPending = false;
         } catch (err) {
           const acpHint = acp ? acpMcpStartFailureHint(err, { harness: acpHarness, rows: packMcpRows }) : null;
           throw acpHint ? Object.assign(new Error(acpHint), { code: "ACP_MCP_START_FAILED", cause: err }) : err;
@@ -10016,6 +10073,13 @@ if (isMain) {
     if (rawArgs[0] === "mode") {
       const { modeMain } = await import("./mode-commands.mjs");
       const code = await modeMain(rawArgs.slice(1));
+      await exitAfterFlush(code);
+    }
+    // `facet object-template <init|validate|publish|list|show|diff|replace>` —
+    // 对象模板作者面（object-template/1）：与 HTTP 读面、模式文档 pin 共用同一对象库。
+    if (rawArgs[0] === "object-template") {
+      const { objectTemplateMain } = await import("./object-template-commands.mjs");
+      const code = await objectTemplateMain(rawArgs.slice(1));
       await exitAfterFlush(code);
     }
     // `facet sprint <plan|list|show|run|loop|status|recover|integrate>` — Fast Sprint

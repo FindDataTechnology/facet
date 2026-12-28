@@ -37,9 +37,11 @@ import {
   summarizeSprintPackets,
   refreshSprintStats,
   decideSprintGate,
+  classifySprintFailure,
+  failureInfoOfPacket,
 } from "../../lib/facet-sprint.js";
 
-const BOOLEAN_FLAGS = new Set(["json", "help", "dry-run", "include-changes", "include-planned", "force", "no-blueprints", "no-changes", "auto-integrate", "no-auto-integrate", "auto-land", "no-auto-land", "no-push", "revoke", "no-history"]);
+const BOOLEAN_FLAGS = new Set(["json", "help", "dry-run", "include-changes", "include-planned", "retry-failed", "force", "no-blueprints", "no-changes", "auto-integrate", "no-auto-integrate", "auto-land", "no-auto-land", "no-push", "revoke", "no-history"]);
 // Candidate ids already covered by a prior/active sprint in these states are
 // not planned again automatically. `interrupted` is intentionally absent: a
 // quota/timeout-interrupted packet is retried by a fresh packet in the next
@@ -55,11 +57,11 @@ const NOISE_PATHS = new Set([".facet-chat-session.json", ".facet-acp-sessions.js
 
 const USAGE = [
   "facet mode recommend [--goal \"...\"] [--repo .] [--sprint-dir dir] [--no-history] [--json]",
-  "facet sprint plan --repo . [--mode fast-sprint|recommend|none] [--goal \"...\"] [--limit 18] [--capacity 18] [--blueprint name] [--domain d] [--include-changes] [--id id] [--name label] [--dir dir] [--out sprint.json]",
+  "facet sprint plan --repo . [--mode fast-sprint|recommend|none] [--goal \"...\"] [--limit 18] [--capacity 18] [--blueprint name] [--domain d] [--include-changes] [--include-planned] [--retry-failed] [--id id] [--name label] [--dir dir] [--out sprint.json]",
   "facet sprint list [--dir dir]",
   "facet sprint show --id sprintId [--dir dir]",
   "facet sprint run --id sprintId [--capacity 1..18] [--harness doubao-acp] [--only pkt-001,pkt-002] [--force] [--auto-integrate] [--auto-land] [--land-remote gitee] [--verify-command '...'] [--timeout-ms 1800000] [--dir dir]",
-  "facet sprint loop [--repo .] [--mode fast-sprint|recommend|none] [--limit 200] [--capacity 18] [--harness doubao-acp] [--id id] [--name label] [--no-auto-integrate] [--no-auto-land] [--land-remote gitee] [--verify-command '...'] [--dir dir]",
+  "facet sprint loop [--repo .] [--mode fast-sprint|recommend|none] [--limit 200] [--capacity 18] [--harness doubao-acp] [--id id] [--name label] [--include-changes] [--include-planned] [--retry-failed] [--no-auto-integrate] [--no-auto-land] [--land-remote gitee] [--verify-command '...'] [--dir dir]",
   "facet sprint status --id sprintId [--dir dir]",
   "facet sprint recover --id sprintId [--dir dir]",
   "facet sprint cleanup --id sprintId [--dir dir]",
@@ -167,6 +169,8 @@ function packetRows(packets = []) {
     changedFiles: Array.isArray(p.changedFiles) ? p.changedFiles.length : 0,
     resultMarker: p.resultMarker ?? null,
     lastError: p.lastError ?? null,
+    failureKind: p.failureKind ?? null,
+    failureRetryable: p.failureRetryable ?? null,
     prior: p.prior ?? null,
   }));
 }
@@ -204,10 +208,16 @@ function normalizeRepoRoot(raw) {
 //    failed land are released back to planning;
 //  - landed integrated / `no_changes` candidates that are STILL present in the
 //    live gap scan get at most FACET_SPRINT_CLOSURE_PASSES (default 1) closure
-//    packets to finish verification/archival instead of silently vanishing.
-function planCandidatePolicy(records, sprintId, { env = process.env, repoRoot = null } = {}) {
+//    packets to finish verification/archival instead of silently vanishing;
+//  - `failed` candidates are classified by failure reason: retryable classes
+//    (`infra` / `systemic` / `transient`) get bounded automatic replays
+//    (FACET_SPRINT_FAILED_REPLAN_RETRIES, default 2); `candidate` / unknown
+//    failures stay terminal; explicit `retryFailed` releases all historical
+//    `failed` entries without bypassing other skip states.
+function planCandidatePolicy(records, sprintId, { env = process.env, repoRoot = null, retryFailed = false } = {}) {
   const excluded = new Set();
   const failureCounts = new Map();
+  const failedRetries = new Map();
   const covered = new Map();
   const prior = new Map();
   const unlanded = new Map();
@@ -255,6 +265,22 @@ function planCandidatePolicy(records, sprintId, { env = process.env, repoRoot = 
         covered.set(candidateId, prev);
         continue;
       }
+      if (status === "failed") {
+        if (retryFailed) continue;
+        const info = failureInfoOfPacket(packet);
+        if (!info.retryable) {
+          excluded.add(candidateId);
+          continue;
+        }
+        const prev = failedRetries.get(candidateId) ?? { count: 0 };
+        prev.count += 1;
+        prev.kind = info.kind;
+        prev.lastError = String(packet.lastError ?? "").slice(-300);
+        prev.sprintId = record.sprintId;
+        prev.packetId = packet.id ?? null;
+        failedRetries.set(candidateId, prev);
+        continue;
+      }
       if (PLANNED_SKIP_STATUSES.has(status)) excluded.add(candidateId);
       else if (PLANNED_REPLAN_FAILURE_STATUSES.has(status)) failureCounts.set(candidateId, (failureCounts.get(candidateId) ?? 0) + 1);
     }
@@ -263,6 +289,11 @@ function planCandidatePolicy(records, sprintId, { env = process.env, repoRoot = 
   for (const [candidateId, count] of failureCounts) {
     if (excluded.has(candidateId)) continue;
     if (count >= maxRetries) excluded.add(candidateId);
+  }
+  const maxFailedRetries = Math.max(0, Number(env.FACET_SPRINT_FAILED_REPLAN_RETRIES ?? 2) || 0);
+  for (const [candidateId, info] of failedRetries) {
+    if (excluded.has(candidateId) || covered.has(candidateId) || unlanded.has(candidateId)) continue;
+    if (info.count > maxFailedRetries) excluded.add(candidateId);
   }
   const maxClosure = Math.max(0, Number(env.FACET_SPRINT_CLOSURE_PASSES ?? 1) || 0);
   for (const [candidateId, info] of covered) {
@@ -287,6 +318,17 @@ function planCandidatePolicy(records, sprintId, { env = process.env, repoRoot = 
       status: info.status,
       sprintId: info.sprintId,
       landError: String(info.landError ?? "").slice(-300),
+    });
+  }
+  for (const [candidateId, info] of failedRetries) {
+    if (excluded.has(candidateId) || prior.has(candidateId)) continue;
+    prior.set(candidateId, {
+      failedRetry: true,
+      failureKind: info.kind,
+      sprintId: info.sprintId,
+      packetId: info.packetId,
+      attempts: info.count,
+      lastError: info.lastError,
     });
   }
   return { excluded: [...excluded], prior };
@@ -315,7 +357,8 @@ function resolveModeForPlan(flags, repo) {
   }
 }
 
-function runPlan({ flags }) {
+function runPlan({ flags, deps = {} }) {
+  const env = deps.env ?? process.env;
   const repo = path.resolve(flags.repo ?? process.cwd());
   const baseSha = flags.base ?? tryGit(repo, ["rev-parse", "HEAD"]);
   if (!baseSha) {
@@ -327,10 +370,14 @@ function runPlan({ flags }) {
   const capacity = intFlag(flags.capacity, "capacity", { min: 1, max: 18, fallback: planning.capacity ?? 18 });
   const limit = intFlag(flags.limit, "limit", { min: 1, max: 200, fallback: planning.limit ?? capacity });
   const sprintId = String(flags.id ?? "").trim() || `sprint-${Date.now()}`;
-  const dir = flags.dir ? path.resolve(flags.dir) : sprintStoreDir();
+  const dir = flags.dir ? path.resolve(flags.dir) : sprintStoreDir(env);
   const policy = flags["include-planned"]
     ? { excluded: [], prior: new Map() }
-    : planCandidatePolicy(listSprintRecords(storeOpts(flags)), sprintId, { env: process.env, repoRoot: repo });
+    : planCandidatePolicy(listSprintRecords(storeOpts(flags)), sprintId, {
+      env,
+      repoRoot: repo,
+      retryFailed: Boolean(flags["retry-failed"]),
+    });
   const excludeIds = policy.excluded;
   const modeSources = new Set(Array.isArray(planning.sources) ? planning.sources : []);
   const scanBlueprints = !flags["no-blueprints"] && (!modeSources.size || modeSources.has("blueprints"));
@@ -550,6 +597,13 @@ function isImmediateSystemicAcpError(text) {
   return /ACP "invalid argument"/i.test(String(text ?? ""));
 }
 
+function markFailureClassification(packet, errorText) {
+  const info = classifySprintFailure(errorText);
+  packet.failureKind = info.kind;
+  packet.failureRetryable = info.retryable;
+  return info;
+}
+
 function readSessionFile(worktree) {
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(worktree, ".facet-chat-session.json"), "utf8"));
@@ -591,11 +645,16 @@ function spawnFacetTurn({ facetScript, args, cwd, timeoutMs, env = process.env }
   });
 }
 
-async function defaultTurn({ sprint, packet, harness, timeoutMs, prompt, resume, facetScript = null, env = process.env }) {
-  const script = facetScript || path.join(path.dirname(fileURLToPath(import.meta.url)), "facet.js");
-  const args = ["chat", "--harness", harness, "--json", "--work", packet.worktree];
+export function buildSprintChatArgs({ harness, worktree, prompt, resume = null }) {
+  const args = ["chat", "--harness", harness, "--mode", "solo", "--json", "--work", worktree];
   if (resume) args.push("--resume", resume);
   args.push("--prompt", prompt);
+  return args;
+}
+
+async function defaultTurn({ sprint, packet, harness, timeoutMs, prompt, resume, facetScript = null, env = process.env }) {
+  const script = facetScript || path.join(path.dirname(fileURLToPath(import.meta.url)), "facet.js");
+  const args = buildSprintChatArgs({ harness, worktree: packet.worktree, prompt, resume });
   const childEnv = { ...env };
   if (packet.memoryBinding) {
     childEnv.FACET_SPRINT_MEMORY_SCOPE = packet.memoryBinding.scope;
@@ -656,6 +715,8 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
   packet.startedAt = Date.now();
   packet.finishedAt = null;
   packet.lastError = null;
+  packet.failureKind = null;
+  packet.failureRetryable = null;
   packet.resultMarker = null;
   packet.a2aNotification = null;
   packet.documentScaffold = null;
@@ -743,6 +804,7 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
       if (isSystemicAcpError(finalErr)) return requeueSystemic(finalErr);
       packet.status = "failed";
       packet.lastError = String(session.stderr || session.stdout || "facet chat failed").slice(-800);
+      markFailureClassification(packet, finalErr);
       packet.finishedAt = Date.now();
       refreshSprintStats(sprint);
       persist();
@@ -765,6 +827,7 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
     if (!commit.ok) {
       packet.status = "failed";
       packet.lastError = "commit failed: " + commit.error;
+      markFailureClassification(packet, packet.lastError);
     } else if (commit.changed) {
       packet.commitSha = commit.commitSha;
       packet.changedFiles = commit.changedFiles;
@@ -810,6 +873,7 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
   } catch (err) {
     packet.status = "failed";
     packet.lastError = String(err?.message ?? err);
+    markFailureClassification(packet, packet.lastError);
   }
   packet.finishedAt = Date.now();
   if (packet.status === "blocked" || packet.status === "no_changes") removePacketWorktree({ sprint, packet });
@@ -1109,6 +1173,7 @@ async function runRun({ flags, deps = {} }) {
             worktreeReady = false;
             packet.status = "failed";
             packet.lastError = String(err?.message ?? err);
+            markFailureClassification(packet, packet.lastError);
             packet.finishedAt = Date.now();
             refreshSprintStats(sprint);
             persist();
@@ -1232,6 +1297,7 @@ function runRecover({ flags }) {
     if (!commit.ok) {
       packet.status = "failed";
       packet.lastError = "recover commit failed: " + commit.error;
+      markFailureClassification(packet, packet.lastError);
       continue;
     }
     if (!commit.changed) {
@@ -1245,6 +1311,8 @@ function runRecover({ flags }) {
     packet.changedFiles = commit.changedFiles;
     packet.status = packet.resultMarker === "BLOCKED" ? "blocked" : "awaiting_integration";
     packet.lastError = null;
+    packet.failureKind = null;
+    packet.failureRetryable = null;
     recovered.push({ id: packet.id, status: packet.status, commitSha: packet.commitSha, changedFiles: packet.changedFiles.length });
   }
   refreshSprintStats(sprint);
@@ -1647,7 +1715,7 @@ async function runLoop({ flags, deps = {} }) {
   const existing = readSprintRecord(id, { dir, env });
   let plan = null;
   if (!existing) {
-    plan = runPlan({ flags: { ...flags, id, limit: flags.limit ?? "200", capacity: flags.capacity ?? "18" } });
+    plan = runPlan({ flags: { ...flags, id, limit: flags.limit ?? "200", capacity: flags.capacity ?? "18" }, deps });
     if (flags["dry-run"]) return { ok: true, mode: "loop", sprintId: id, planned: plan };
     if (Number(plan?.stats?.total ?? 0) === 0) {
       // Nothing fresh to plan: do not leave an empty sprint record behind for
@@ -1737,7 +1805,7 @@ export async function sprintMain(argv = [], deps = {}) {
     }
     if (positional.length > 1) throw Object.assign(new Error("unexpected positional arguments for sprint " + cmd), { code: "USAGE" });
     let result;
-    if (cmd === "plan") result = runPlan({ flags });
+    if (cmd === "plan") result = runPlan({ flags, deps });
     else if (cmd === "list") result = runList({ flags });
     else if (cmd === "show") result = runShow({ flags });
     else if (cmd === "status") result = runStatus({ flags });

@@ -20,10 +20,20 @@ facet mode validate [--id <modeId>] --repo . [--dir <modesDir>] [--file <activeF
 facet mode recommend [--goal "<goal>"] --repo . [--dir <modesDir>] [--file <activeFile>] [--sprint-dir <sprintDir>] [--no-history]
 facet mode stats [--sprint-dir <sprintDir>]
 facet mode use <modeId|none> --repo . [--dir <modesDir>] [--file <activeFile>]
+facet mode init <modeId> [--from <baseId>] [--name <name>] [--description <desc>] [--version <ver>] [--repo .] [--dir <modesDir>] [--force]
+
+# 自定义对象模板作者面（同一 objects 对象库，供模式 documents[].template 固定引用）
+facet object-template init <templateId> [--version 1.0.0] [--kind <kind>] [--object-type document] [--title <title>] [--description <desc>] [--repo .] [--root <objectsDir>] [--force]
+facet object-template validate [<packageDir> | <id@version> | --all] [--repo .] [--root <objectsDir>]
+facet object-template publish <packageDir> [--repo .] [--root <objectsDir>]
+facet object-template list [--repo .] [--root <objectsDir>]
+facet object-template show <id[@version|@latest]> [--repo .] [--root <objectsDir>]
+facet object-template diff <fromRef> <toRef> [--repo .] [--root <objectsDir>]
+facet object-template replace <oldRef> <newRef> [--repo .] [--root <objectsDir>]
 
 # Sprint 生命周期
 facet sprint plan --repo . [--mode <modeId|recommend|auto|none>] [--goal "<goal>"] [--sprint-dir <sprintDir>] [--no-history] [--limit <1..200>] [--capacity <1..18>]
-  [--blueprint <name>] [--domain <name>] [--include-changes] [--include-planned]
+  [--blueprint <name>] [--domain <name>] [--include-changes] [--include-planned] [--retry-failed]
   [--id <sprintId>] [--name <label>] [--dir <sprintDir>] [--out <file>] [--dry-run]
 facet sprint list  [--dir <sprintDir>]
 facet sprint show  --id <sprintId> [--dir <sprintDir>]
@@ -32,7 +42,7 @@ facet sprint run   --id <sprintId> [--mode <modeId|none>] [--capacity <1..18>]
   [--auto-integrate|--no-auto-integrate] [--auto-land|--no-auto-land] [--land-remote <remote>]
   [--verify-command <cmd>] [--timeout-ms <ms>] [--dir <sprintDir>] [--dry-run]
 facet sprint loop  [--repo .] [--mode <modeId|none>] [--limit <1..200>] [--capacity <1..18>]
-  [--harness <doubao-acp|...>] [--id <sprintId>] [--name <label>] [--include-changes] [--include-planned]
+  [--harness <doubao-acp|...>] [--id <sprintId>] [--name <label>] [--include-changes] [--include-planned] [--retry-failed]
   [--no-auto-integrate] [--no-auto-land] [--land-remote <remote>] [--verify-command <cmd>]
   [--timeout-ms <ms>] [--dir <sprintDir>]
 facet sprint status --id <sprintId> [--dir <sprintDir>]
@@ -63,6 +73,7 @@ modes/<id>/
 manifest 关键字段（完整校验在 `lib/development-modes.js`）：
 
 - `schema`: 必须为 `tide-development-mode/1`；`id` 与目录名一致；`name` / `version` 必填。
+- `extends`: 可选基础模式 id（同 `modes/` 目录内），支持多级继承（最大深度 8、禁止自继承/环、缺基础 fail-closed）。继承规则：`planning`/`execution`/`prompt` 与对象字段递归合并；`materials` 按 id 覆盖或追加；`documents` 按 id 部分覆盖（`template` 字段合并）或追加，再走正常模板 pin 校验；`method` 顶层字段覆盖，`stages`/`gates`/`roles` 按 id 深合并（未写字段继承基础）、新 id 追加，`bindings` 递归合并。快照带 `extends` 与 `lineage`（如 `hybrid → acme-ability`），进入 `modePlugin`/`/api/tide/sprint` 与 `/sprint` 看板，并影响 prompt 与 digest；`facet mode init` 写入最小 extends manifest 并立即校验（已存在需 `--force`）。
 - `planning.sources`: `["blueprints", "changes"]` 选择实时扫描来源。
 - `planning.selection`: `round-robin`（按 `groupBy` 轮转避免同蓝图挤占）或 `priority`。
 - `planning.groupBy`: `blueprint` / `change` / `story` / `source`（决定 story/change 如何组织进 sprint；写入 `sprint.storyGroups` 与 `packet.group`）。
@@ -72,6 +83,8 @@ manifest 关键字段（完整校验在 `lib/development-modes.js`）：
 - `materials`: `[{id,title,file?|text?}]`；单份 ≤20k 字符、总计 ≤40k；`file` 必须在模式目录内，禁止路径穿越；缺失文件/非法 schema 均 fail-closed（`DEV_MODE_INVALID` / `DEV_MODE_NOT_FOUND`）。
 - `documents`: 可选 `[{id,title?,stage,required,when?,path?,format?:"file"|"object",template:{id,version,digest}}]`；`path` 为相对路径（可用 `{sprintId}`/`{packetId}`/`{changeId}` 占位符，禁止绝对路径/`..`）；`format` 默认 `file`，`object` 必须声明 `path` 且交付物为 `<path>/instance.json`；`template.version` 必须精确 semver，`digest` 必须 `sha256:<64 lowercase hex>`；不接受 `@latest`、重复 id、非法 stage；`objects/registry/index.json` 存在时校验每个 pin 的 id/version/digest/弃用状态（`object` 缺 registry fail-closed）；FACET 不渲染模板，file 文档校验存在非空，object 文档由 `lib/development-doc-objects.js` 走 object-template 校验。
 - `method`: 可选 `{id,name,description?,stages:[{id,title,intent,exitCriteria?}],gates?:[{id,stage,title,type:"auto"|"manual"|"judge",required,description?,check?,command?}],roles?:[{id,title,responsibility}],bindings?:{memory?:{keyBy,scope?,read?,write?},a2a?:{channel?,notifyOn?,endpoint?}}}`；auto gate 的 `check` ∈ `result-done|documents-required|documents-stage|verify-command|integration-verify`，也可带 shell `command`；声明 `stages` 后，`documents[].stage` 与 `gates[].stage` 必须引用已声明 stage；`bindings.memory.keyBy` 必须属于 pack-memory 的 domain key 闭集（如 `change`/`wave`），`a2a.notifyOn` ∈ `packet_blocked|packet_failed|verify_failed|packet_ready|packet_integrated`。method 不引入第二套调度器。
+
+自定义对象模板作者面：`facet object-template init <id> [--version 1.0.0] [--title ...]` 在对象库 `objects/templates/<id>/<version>/` 生成 `template.json` + `blocks.schema.json` + `prompt.md` 脚手架（立即 validate）；编辑后 `validate <packageDir|id@version>` 或 `validate --all`，`publish <packageDir>` 写 `objects/registry/index.json`（同版本同内容 `already-published` 幂等，同版本不同内容 `TEMPLATE_VERSION_IMMUTABLE`）；`list`、`show <id[@version|@latest]>`、`diff <fromRef> <toRef>`、`replace <oldRef> <newRef>` 提供版本查看、字段/文件差异与旧版本 `deprecated`/`replacedBy` 标记。对象库根解析顺序：`--root` > `<--repo>/objects` > `FACET_OBJECTS_ROOT` > `<cwd>/objects`；模板包随 Git 管理可追溯。把 `show` 返回的 `digest` 固定到模式 `documents[].template`（`{id,version,digest}` + `format:"object"` + `path`）后，`mode validate` 校验 pin 与弃用状态，packet 启动时 `scaffoldObjectDocuments` 用同一对象库 `initInstance`，完成时 `validateObjectDocument` 按模板 blocks schema 校验实例；`facet object-template validate --all --repo .` 默认检查模板完整性/摘要与未发布孤儿，`--deep` 追加检查 instances 实例与 modes 文档计划。`publishTemplate` 在 registry 缺失时为对象库初始化空 `object-registry/1`，便于公司从零建立自定义对象库。
 
 `facet mode validate --repo .` 干跑校验所有模式（或 `--id` 单个）；`facet mode show` 返回 `summary`（不含材料全文）与 `mode`（含材料全文）；`facet mode list` 同时返回 `active` / `activeFile`。
 
@@ -88,7 +101,7 @@ manifest 关键字段（完整校验在 `lib/development-modes.js`）：
 
 - `sprint plan` 调用 `scanRepoGaps` 实时扫描：fast-sprint 的 `sources=["blueprints","changes"]` 会同时纳入蓝图非 verified ready 故事和活跃 `openspec/changes/*/tasks.md` 缺口，不需要额外 `--include-changes`。
 - 默认按 `groupBy=blueprint` 轮转选取（`round-robin`），避免 18 个会话都落在同一蓝图；fast-sprint 默认 `capacity=18`、`limit=200`。
-- 默认跳过同一 sprint 库中已被其它记录覆盖的候选（`queued/running/awaiting_integration/integrated/no_changes/blocked/failed/needs_attention`），去重按 `record.repoRoot` 隔离；`interrupted` 不跳过，下一批可用新 worktree 重跑同一缺口；`merge_conflict` / `verify_failed` 也在后续批次新鲜重跑，但按候选累计失败次数有界（默认最多 2 次，`FACET_SPRINT_ATTENTION_REPLAN_RETRIES` 可调，达到上限后停止自动重入）；`--include-planned` 绕过去重。`integrated` 以落地证明（`packet.landedAt/landedSha` 或记录级成功 `landedSha`）为准：`lastLandError` 批次中未落地的 `integrated` 会释放回规划并注入 `prior.landFailed` 提示；已落地 `integrated`/`no_changes` 但仍在实时缺口扫描中的候选默认获得 1 次收口包（`prior.closure`，`FACET_SPRINT_CLOSURE_PASSES` 默认 1，设 0 关闭），提示词要求 change 补完/归档、story 补可执行证据 change 并登记 `links.changes`（禁止手改 `status: verified`），收口包落地后仍命中则重新跳过。
+- 默认跳过同一 sprint 库中已被其它记录覆盖的候选（`queued/running/awaiting_integration/integrated/no_changes/blocked/needs_attention`，以及终态 `failed`），去重按 `record.repoRoot` 隔离；`interrupted` 不跳过，下一批可用新 worktree 重跑同一缺口；`merge_conflict` / `verify_failed` 也在后续批次新鲜重跑，但按候选累计失败次数有界（默认最多 2 次，`FACET_SPRINT_ATTENTION_REPLAN_RETRIES` 可调，达到上限后停止自动重入）；`failed` 包写入 `failureKind`/`failureRetryable`（`infra`/`systemic`/`transient` 可重试，`candidate`/未知终态），可重试类自动释放并受 `FACET_SPRINT_FAILED_REPLAN_RETRIES`（默认 2）约束，超限后停止自动重入；`--include-planned` 绕过去重；`--retry-failed` 显式释放全部历史 `failed`（不受分类和上限限制，仍不绕过其它跳过态）。`integrated` 以落地证明（`packet.landedAt/landedSha` 或记录级成功 `landedSha`）为准：`lastLandError` 批次中未落地的 `integrated` 会释放回规划并注入 `prior.landFailed` 提示；已落地 `integrated`/`no_changes` 但仍在实时缺口扫描中的候选默认获得 1 次收口包（`prior.closure`，`FACET_SPRINT_CLOSURE_PASSES` 默认 1，设 0 关闭），提示词要求 change 补完/归档、story 补可执行证据 change 并登记 `links.changes`（禁止手改 `status: verified`），收口包落地后仍命中则重新跳过。
 - 每个 packet 记录 `objective/evidence/scope/acceptance/changedFiles/group/materials/documents` 等；sprint 记录在 `~/.facet/sprint/<sprintId>.json`（`--dir` 可改）。
 - 批次名称：`sprintId` 是机器主键；`--name <label>` 可选写入 `sprint.name`（空白压缩、截断 80 字）。未显式命名时读取面动态推导（不迁移历史）：`storyGroups` ≤3 组用 `、` 拼标题（单个最多 28 字），>3 组取前两 + ` 等 N 个分组`，无分组回退 `<模式名> · MM-DD HH:mm`；`plan/list/show/status` 与 API 输出 `name` 与 `nameSource`（`explicit` / `auto`）。
 - 工作包状态机：`queued` → `running` → `awaiting_integration`（有提交）/ `no_changes` / `blocked` / `failed` / `interrupted`；集成后 `integrated` / `merge_conflict` / `verify_failed` / `needs_attention`。sprint 级状态含 `paused_low_disk`、`paused_systemic_acp`。
@@ -108,7 +121,7 @@ manifest 关键字段（完整校验在 `lib/development-modes.js`）：
 | 现象 | 错误码/状态 | 处理 |
 | --- | --- | --- |
 | 模式 id 不存在 | `DEV_MODE_NOT_FOUND` | `facet mode list --repo .` 查可用 id；确认仓库有 `modes/<id>/mode.json` |
-| manifest/材料越界/缺失/超长/documents 未固定模板/method 非法 stage 或 gate | `DEV_MODE_INVALID` | 修 `modes/<id>/mode.json` / `materials/`；`facet mode validate --repo .` 绿后再 `facet mode use <id>` |
+| manifest/材料越界/缺失/超长/documents 未固定模板/method 非法 stage 或 gate/extends 环或缺基础 | `DEV_MODE_INVALID` | 修 `modes/<id>/mode.json` / `materials/`；`facet mode validate --repo .` 绿后再 `facet mode use <id>` |
 | 模式切换后当前批次没变 | 当前 sprint 的 `modeSnapshot` 固定 | 当前批次继续用旧快照；下一批自动用新 devMode，不手改 sprint JSON |
 | 包完成但未进入集成 | `verify_failed` + `gateResults` blocking | 看 `lastError`/`gateResults`/`documentResults`：file 文档补齐非空，object 文档补全 `<path>/instance.json` 的 blocks 并把 `status` 设为 `review`/`approved`（或修复模板 pin/refs/占位符）、修验证命令/自定义 command、用 `sprint approve --id <sprintId> --packet <pktId> --gate <gateId> --by <who> --note "..."` 批准 required manual/judge gate（`--revoke` 撤销；`integrate` 会跳过仍有阻断门禁的包）；`--force --only <pkt>` 重跑 |
 | 无任务可派 | `reason: "no gaps"` | 确认蓝图/活跃 change 缺口；supervisor 冷却后再扫 |
