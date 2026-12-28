@@ -94,10 +94,12 @@ import { registerPaperTradingRoutes } from "./server/routes/paper-trading.js";
 import { registerSecuritiesReplayRoutes } from "./server/routes/securities-replay.js";
 import { registerSecuritiesFillReceiptRoutes } from "./server/routes/securities-fill-receipts.js";
 import { registerSecuritiesLimitOrderRoutes } from "./server/routes/securities-limit-orders.js";
+import { registerSecuritiesQuantRoutes } from "./server/routes/securities-quant.js";
 import { registerInvestmentAlertBacktestRoutes } from "./server/routes/investment-alert-backtest.js";
 import { registerInvestmentAlertDeliveryLogRoutes } from "./server/routes/investment-alert-delivery-log.js";
 import { registerInvestmentCaliberDiffRoutes } from "./server/routes/investment-caliber-diff.js";
 import { registerInvestmentDashboardCaliberRoutes } from "./server/routes/investment-dashboard-caliber.js";
+import { registerInvestmentSeriesRegistryRoutes } from "./server/routes/investment-series-registry.js";
 import { registerVideoCreationAssetRoutes } from "./server/routes/video-creation-assets.js";
 import { registerVideoCreationPipelineRoutes } from "./server/routes/video-creation-pipeline.js";
 import { registerCiyuanAccountRoutes } from "./server/routes/ciyuan-account.js";
@@ -850,9 +852,17 @@ registerInvestmentCaliberDiffRoutes(ctx);
 // us-inv-dashboard-caliber）：看板由 alerts_list_series 系列刷新，读数带 source/latest_date/
 // 刷新时间；FilterBar 按指标/来源筛选；对照最新系列逐点校准 latest_date/refresh_time/source。
 registerInvestmentDashboardCaliberRoutes(ctx);
+// 投研数据系列登记册（product-blueprints/investment-research.yaml us-inv-series-registry）：
+// 浏览所有可用数据系列（名称/口径说明/更新频率/来源），可按关键词过滤；来源停更或
+// 超过 stale_after_days 未更新的系列标注「来源停更」与最后更新时间，不显示成正常在架。
+registerInvestmentSeriesRegistryRoutes(ctx);
 // 证券限价单挂单/改单/撤单（product-blueprints/securities-trading.yaml us-sec-limit-order）：
 // 未达价资金保持占用，改单返回旧/新状态对照，撤单释放冻结并记账，未知订单号 404 明确报错。
 registerSecuritiesLimitOrderRoutes(ctx);
+// 证券确定性量化工具带计算证据（product-blueprints/securities-trading.yaml
+// us-sec-quant-evidence）：compute_sma 等工具返回 value/params/warmup 与含计算步骤与参数的
+// evidence 数组；工具清单可读且不裁决 52 vs 58 的计数冲突。
+registerSecuritiesQuantRoutes(ctx);
 // 剧创产物按批次回查与重下载（product-blueprints/video-creation.yaml us-jc-asset-list）：
 // 批次列表逐条带 asset_id/file_path/生成时点与可用性标注；存储侧清理标「产物不可取回」，
 // 下载返回 410 ASSET_UNAVAILABLE；可取回条目按 file_path 原字节重下载。
@@ -3975,6 +3985,21 @@ try {
   }
 } catch (e) {
   console.warn(`[steward-sweep] attach failed (degrade open): ${e?.message || e}`);
+}
+// Team usage-driven self-iteration sweep (team-builder us-tb-self-iteration-usage):
+// per active fleet per ISO week, read the real usage ledger (turn outcomes,
+// tool calls, adopted/rejected decisions, cost) and land an evidence-backed
+// optimization proposal in the owner decision queue; next week's cycle
+// re-verifies applied proposals (改善 / 未见改善 / 证据不足). Human approval
+// still gates every config change; nothing here mutates config. Degrade open;
+// off-switch USAGE_ITERATION_SWEEP=off (default on).
+try {
+  if (String(process.env.USAGE_ITERATION_SWEEP || "").toLowerCase() !== "off") {
+    const { attachUsageIterationSweep } = await import("./server/team-usage-iteration.js");
+    attachUsageIterationSweep({ fleetsDb: getFleetDatabase() });
+  }
+} catch (e) {
+  console.warn(`[usage-iteration] attach failed (degrade open): ${e?.message || e}`);
 }
 // Model-surface budget gate (add-model-surface-budget-gate 4.1)：引擎挂 ctx
 // （walk 注记 probe + 结算缝消费都读它），reset 定时器管 UTC 日/月界翻页与
