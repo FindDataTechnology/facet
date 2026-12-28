@@ -11,7 +11,14 @@ import { scanRepoGaps } from "../../lib/goal-loop-scanner.js";
 import { facetHarnessName } from "../../lib/harness-alias.js";
 import { DEFAULT_DEV_MODE_ID, listDevModes, loadDevModeSnapshot, summarizeDevMode } from "../../lib/development-modes.js";
 import { recommendDevModes } from "../../lib/development-mode-recommend.js";
-import { loadModeHistory } from "../../lib/development-mode-stats.js";
+import { loadModeHistory, loadModeHistoryRecords } from "../../lib/development-mode-stats.js";
+import {
+  activeExperiment,
+  assignExperimentVariant,
+  defaultExperimentsFile,
+  loadExperiments,
+  saveExperiments,
+} from "../../lib/development-mode-experiments.js";
 import {
   evaluatePacketGates,
   applyIntegrationGateResults,
@@ -20,15 +27,16 @@ import {
   isSerialStageExecution,
   stageIndexForPacket,
   isStagedIncompletePacket,
-  deriveStageResponsibility,
 } from "../../lib/development-gates.js";
-import { A2A_EVENTS, maybeNotifyA2A } from "../../lib/development-bindings.js";
+import { A2A_EVENTS } from "../../lib/development-bindings.js";
+import { flushA2APending, notifyPacketA2A } from "../../lib/development-a2a.js";
 import { decideSprintOwnership } from "../../lib/sprint-ownership.js";
 import { scaffoldObjectDocuments, autofillObjectDocuments } from "../../lib/development-doc-objects.js";
 import { buildJudgeContext, judgeConfigOf, runJudgeGate, runJudgeGateAsync } from "../../lib/development-judge.js";
 import { pruneDoubaoAcpLocalStorage } from "./doubao-storage.mjs";
 import { quotaContinueConfig } from "../../scripts/lib/quota-continue.mjs";
 import { resolvePacketConditions } from "../../lib/development-conditions.js";
+import { recordStageOverride } from "../../lib/development-stage-overrides.js";
 import {
   buildSprintPlan,
   resolveSprintName,
@@ -49,7 +57,7 @@ import {
   failureInfoOfPacket,
 } from "../../lib/facet-sprint.js";
 
-const BOOLEAN_FLAGS = new Set(["json", "help", "dry-run", "include-changes", "include-planned", "retry-failed", "force", "no-blueprints", "no-changes", "auto-integrate", "no-auto-integrate", "auto-land", "no-auto-land", "no-push", "revoke", "no-history", "all-sprints"]);
+const BOOLEAN_FLAGS = new Set(["json", "help", "dry-run", "include-changes", "include-planned", "retry-failed", "force", "no-blueprints", "no-changes", "auto-integrate", "no-auto-integrate", "auto-land", "no-auto-land", "no-push", "revoke", "no-history", "all-sprints", "clear"]);
 // Candidate ids already covered by a prior/active sprint in these states are
 // not planned again automatically. `interrupted` is intentionally absent: a
 // quota/timeout-interrupted packet is retried by a fresh packet in the next
@@ -77,6 +85,7 @@ const USAGE = [
   "facet sprint approve --id sprintId --packet pkt-001 --gate <gateId> [--by who] [--note text] [--revoke] [--dir dir]",
   "facet sprint owner --id sprintId --packet pkt-001 --action <claim|assign|takeover|release> [--to who] [--by who] [--note text] [--dir dir]",
   "facet sprint reopen --id sprintId --packet pkt-001 --stage <stageId> [--by who] [--note text] [--force] [--dir dir]",
+  "facet sprint stage-override --id sprintId --packet pkt-001 --stage <stageId> [--method <text>] [--role <roleId>] [--practices 'a;b'] [--exit-criteria 'a;b'] [--note text] [--by who] [--clear] [--dir dir]",
   "facet sprint notify --id sprintId --packet pkt-001 --event <packet_blocked|packet_failed|verify_failed|packet_ready|packet_integrated> [--dir dir]",
   "facet sprint judge --id sprintId --packet pkt-001 --gate <gateId> [--command '...' | --harness doubao] [--rubric text] [--timeout-ms 600000] [--dir dir]",
   "facet sprint integrate --id sprintId [--verify-command '...'] [--only pkt-001,pkt-002] [--dir dir]",
@@ -398,25 +407,47 @@ function planCandidatePolicy(records, sprintId, { env = process.env, repoRoot = 
   return { excluded: [...excluded], prior };
 }
 
-function resolveModeForPlan(flags, repo) {
+function resolveModeForPlan(flags, repo, { env = process.env, sprintId = null } = {}) {
   const explicit = flags.mode === undefined ? "" : String(flags.mode).trim();
-  if (explicit === "none") return { snapshot: null, recommendation: null };
+  if (explicit === "none") return { snapshot: null, recommendation: null, experiment: null };
   let id = explicit || DEFAULT_DEV_MODE_ID;
   let recommendation = null;
+  let experiment = null;
   if (explicit === "recommend" || explicit === "auto") {
-    const listed = listDevModes({ repoRoot: repo });
-    const history = flags["no-history"] ? null : loadModeHistory({ dir: flags["sprint-dir"] || flags.dir || null });
-    const picked = recommendDevModes({ goal: flags.goal ?? "", modes: listed.modes, history });
-    recommendation = picked;
-    if (!picked.recommended) {
-      throw Object.assign(new Error("no valid development modes available for recommendation"), { code: "DEV_MODE_NOT_FOUND" });
+    const expFile = flags["experiments-file"]
+      ? path.resolve(String(flags["experiments-file"]))
+      : defaultExperimentsFile(env);
+    const expState = loadExperiments(expFile);
+    const active = activeExperiment(expState);
+    if (active && sprintId) {
+      const records = flags["no-history"]
+        ? []
+        : loadModeHistoryRecords({ dir: flags["sprint-dir"] || flags.dir || null, env }).records;
+      const assignment = assignExperimentVariant(active, sprintId, { records });
+      if (assignment) {
+        id = assignment.mode;
+        experiment = {
+          ...assignment,
+          experimentFile: expFile,
+          persist: () => saveExperiments(expState, expFile),
+        };
+      }
     }
-    id = picked.recommended.id;
+    if (!experiment) {
+      const listed = listDevModes({ repoRoot: repo });
+      const history = flags["no-history"] ? null : loadModeHistory({ dir: flags["sprint-dir"] || flags.dir || null, env });
+      const picked = recommendDevModes({ goal: flags.goal ?? "", modes: listed.modes, history });
+      recommendation = picked;
+      if (!picked.recommended) {
+        throw Object.assign(new Error("no valid development modes available for recommendation"), { code: "DEV_MODE_NOT_FOUND" });
+      }
+      id = picked.recommended.id;
+    }
   }
   try {
-    return { snapshot: loadDevModeSnapshot(id, { repoRoot: repo }), recommendation };
+    return { snapshot: loadDevModeSnapshot(id, { repoRoot: repo }), recommendation, experiment };
   } catch (err) {
-    if (!explicit && err?.code === "DEV_MODE_NOT_FOUND") return { snapshot: null, recommendation };
+    if (!explicit && err?.code === "DEV_MODE_NOT_FOUND") return { snapshot: null, recommendation, experiment };
     throw err;
   }
 }
@@ -428,12 +459,12 @@ function runPlan({ flags, deps = {} }) {
   if (!baseSha) {
     throw Object.assign(new Error("cannot resolve base commit in " + repo + "; pass --base"), { code: "SPRINT_PLAN_ARGS_INVALID" });
   }
-  const modeResolution = resolveModeForPlan(flags, repo);
+  const sprintId = String(flags.id ?? "").trim() || `sprint-${Date.now()}`;
+  const modeResolution = resolveModeForPlan(flags, repo, { env, sprintId });
   const modeSnapshot = modeResolution.snapshot;
   const planning = modeSnapshot?.planning ?? {};
   const capacity = intFlag(flags.capacity, "capacity", { min: 1, max: 18, fallback: planning.capacity ?? 18 });
   const limit = intFlag(flags.limit, "limit", { min: 1, max: 200, fallback: planning.limit ?? capacity });
-  const sprintId = String(flags.id ?? "").trim() || `sprint-${Date.now()}`;
   const dir = flags.dir ? path.resolve(flags.dir) : sprintStoreDir(env);
   const policy = flags["include-planned"]
     ? { excluded: [], prior: new Map() }
@@ -473,9 +504,21 @@ function runPlan({ flags, deps = {} }) {
     priorByCandidate: policy.prior,
   });
   const resolvedName = resolveSprintName(sprint);
+  const planExperiment = modeResolution.experiment
+    ? {
+      experimentId: modeResolution.experiment.experimentId,
+      variant: modeResolution.experiment.mode,
+      assignedVariant: modeResolution.experiment.assignedVariant,
+      ...(modeResolution.experiment.fallbackFrom ? { fallbackFrom: modeResolution.experiment.fallbackFrom } : {}),
+      ...(modeResolution.experiment.guardrailReasons?.length ? { guardrailReasons: modeResolution.experiment.guardrailReasons } : {}),
+      at: modeResolution.experiment.at ?? new Date().toISOString(),
+    }
+    : null;
+  if (planExperiment) sprint.modeExperiment = planExperiment;
   let recordPath = null;
   if (!flags["dry-run"]) {
     recordPath = saveSprintRecord(sprint, storeOpts(flags));
+    if (planExperiment && typeof modeResolution.experiment?.persist === "function") modeResolution.experiment.persist();
     if (flags.out) fs.writeFileSync(path.resolve(flags.out), JSON.stringify(sprint, null, 2) + "\n", "utf8");
   }
   const modePlugin = modeSnapshot ? {
@@ -495,6 +538,7 @@ function runPlan({ flags, deps = {} }) {
     mode: modeSnapshot?.id ?? null,
     modePlugin,
     ...(modeResolution.recommendation ? { modeRecommendation: modeResolution.recommendation } : {}),
+    ...(planExperiment ? { modeExperiment: planExperiment } : {}),
     storyGroups: sprint.storyGroups ?? [],
     stats: sprint.stats,
     scan: scan.stats,
@@ -753,6 +797,11 @@ async function defaultTurn({ sprint, packet, harness, timeoutMs, prompt, resume,
     childEnv.FACET_SPRINT_MEMORY_KEY_BY = packet.memoryBinding.keyBy;
     childEnv.FACET_SPRINT_MEMORY_KEY_VALUE = packet.memoryBinding.keyValue;
   }
+  if (packet.abilityBinding) {
+    childEnv.FACET_SPRINT_ABILITY_PACKS = (packet.abilityBinding.packs ?? []).join(",");
+    childEnv.FACET_SPRINT_ABILITY_SKILLS = (packet.abilityBinding.skills ?? []).join(",");
+    if (packet.abilityBinding.note) childEnv.FACET_SPRINT_ABILITY_NOTE = packet.abilityBinding.note;
+  }
   const out = await spawnFacetTurn({ facetScript: script, args, cwd: sprint.repoRoot, timeoutMs, env: childEnv });
   if (!out.result && out.ok) {
     const sid = readSessionFile(packet.worktree);
@@ -795,98 +844,6 @@ function commitPacketWorktree({ sprint, packet }) {
   if (!branchCheckout.ok) return { ok: false, error: branchCheckout.stderr || "git checkout -B failed" };
   const changedFiles = (tryGit(wt, ["diff", "--name-only", `${baseSha}..HEAD`]) || "").split(/\r?\n/).filter(Boolean);
   return { ok: true, changed: changedFiles.length > 0, commitSha: head, changedFiles };
-}
-
-function packetEventPayload(sprint, packet, responsibility, ownership) {
-  const blockingGates = (Array.isArray(packet.gateResults) ? packet.gateResults : [])
-    .filter((g) => g && g.required && g.blocking && g.status !== "passed" && g.status !== "skipped")
-    .map((g) => g.id);
-  return {
-    sprintId: sprint.sprintId,
-    packetId: packet.id,
-    title: packet.title,
-    status: packet.status,
-    error: String(packet.lastError ?? "").slice(-500),
-    branch: packet.branch ?? null,
-    commitSha: packet.commitSha ?? null,
-    stage: responsibility?.stage ?? null,
-    stageTitle: responsibility?.stageTitle ?? null,
-    stageStatus: responsibility?.stageStatus ?? null,
-    stageRole: responsibility?.role ?? null,
-    stageRoleTitle: responsibility?.roleTitle ?? null,
-    stageResponsibility: responsibility?.responsibility ?? null,
-    owner: ownership?.assignee ?? null,
-    ownership,
-    blockingGates,
-    ...(packet.integratedAt ? { integratedAt: packet.integratedAt } : {}),
-    ...(sprint.integration?.branch ? { integrationBranch: sprint.integration.branch } : {}),
-    ...(sprint.integration?.head ? { integrationHead: sprint.integration.head } : {}),
-  };
-}
-
-function a2aLogEntry(note, packet) {
-  if (!note || typeof note !== "object") return null;
-  return {
-    at: Number.isFinite(note.at) ? note.at : Date.now(),
-    attempt: packet?.attempts ?? null,
-    event: note.event ?? null,
-    ok: note.ok === true,
-    skipped: note.skipped === true,
-    ...(note.reason ? { reason: String(note.reason) } : {}),
-    ...(note.status != null ? { status: note.status } : {}),
-    ...(note.routedBy ? { routedBy: String(note.routedBy) } : {}),
-    ...(note.owner ? { owner: String(note.owner) } : {}),
-    ...(note.roleId ? { roleId: String(note.roleId) } : {}),
-    ...(note.endpoint ? { endpoint: String(note.endpoint) } : {}),
-    ...(Number.isFinite(note.transportAttempts) ? { transportAttempts: note.transportAttempts } : {}),
-    ...(note.error ? { error: String(note.error).slice(0, 300) } : {}),
-    ...(note.reply ? { reply: String(note.reply).slice(0, 300) } : {}),
-  };
-}
-
-async function notifyPacketA2A({
-  sprint,
-  packet,
-  event,
-  modeMethod = null,
-  env = process.env,
-  fetchImpl = null,
-  persist = null,
-} = {}) {
-  if (!sprint || !packet || !event) return null;
-  const method = modeMethod ?? sprint.modeSnapshot?.method ?? sprint.modePlugin?.method ?? null;
-  const responsibility = deriveStageResponsibility(method, packet);
-  const ownership = packet.ownership && packet.ownership.assignee
-    ? {
-      assignee: packet.ownership.assignee,
-      assignedBy: packet.ownership.assignedBy ?? null,
-      assignedAt: packet.ownership.assignedAt ?? null,
-      action: packet.ownership.action ?? null,
-    }
-    : null;
-  const configuredRetries = Math.trunc(Number(env?.FACET_A2A_RETRY_ATTEMPTS ?? 2));
-  const configuredDelay = Math.trunc(Number(env?.FACET_A2A_RETRY_DELAY_MS ?? 500));
-  const note = await maybeNotifyA2A({
-    bindings: method?.bindings,
-    event,
-    role: responsibility?.role ?? null,
-    owner: ownership?.assignee ?? null,
-    payload: packetEventPayload(sprint, packet, responsibility, ownership),
-    env,
-    fetchImpl: fetchImpl ?? (globalThis.fetch ? globalThis.fetch.bind(globalThis) : null),
-    retries: Number.isFinite(configuredRetries) ? Math.max(0, Math.min(5, configuredRetries)) : 2,
-    retryDelayMs: Number.isFinite(configuredDelay) ? Math.max(0, Math.min(10000, configuredDelay)) : 500,
-  });
-  if (note) {
-    const entry = a2aLogEntry(note, packet);
-    if (entry) {
-      const history = Array.isArray(packet.a2aLog) ? packet.a2aLog : [];
-      packet.a2aLog = [...history, entry].slice(-50);
-    }
-    if (!note.skipped || !packet.a2aNotification) packet.a2aNotification = note;
-    if (typeof persist === "function") persist();
-  }
-  return note;
 }
 
 async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, persist, facetScript, isCircuitOpen = null, verifyCommand = null }) {
@@ -1106,7 +1063,25 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
 
     const commitWithDocAutofill = ({ commit, stage = null }) => {
       if (!commit.ok || !commit.changed) return commit;
-      const autofill = autofillObjectDocuments({ worktree: packet.worktree, packet, sprint, commit, stage });
+      let verificationReceipt = null;
+      if (verifyCommand && String(verifyCommand).trim()) {
+        const v = spawnSync("/bin/sh", ["-c", verifyCommand], {
+          cwd: packet.worktree,
+          encoding: "utf8",
+          timeout: timeoutMs,
+          maxBuffer: 16 * 1024 * 1024,
+        });
+        const output = [v.stdout, v.stderr].filter(Boolean).join("\n").trim();
+        const timedOut = Boolean(v.error && v.error.code === "ETIMEDOUT");
+        const status = !timedOut && v.status === 0 ? "passed" : "failed";
+        const tail = output ? output.replace(/\s+/g, " ").trim().slice(-360) : (v.error ? String(v.error.message) : `exit ${v.status ?? "null"}`);
+        verificationReceipt = {
+          command: String(verifyCommand),
+          status,
+          result: `${timedOut ? "verify command timed out" : `exit ${v.status ?? "null"}`}${tail ? `；输出：${tail}` : ""}`,
+        };
+      }
+      const autofill = autofillObjectDocuments({ worktree: packet.worktree, packet, sprint, commit, stage, verificationReceipt });
       if (autofill.filled.length || autofill.skipped.length || autofill.errors.length) packet.documentAutofill = autofill;
       if (!autofill.filled.length) return commit;
       const paths = autofill.filled.map((f) => f.path).filter(Boolean);
@@ -1391,6 +1366,7 @@ async function runRun({ flags, deps = {} }) {
     // packet left in the record is from a crashed/killed runner. Requeue it as
     // interrupted so it resumes in the same worktree + same ACP session.
     resetStale = resetStaleRunningPackets(sprint, persist);
+    const a2aFlush = await flushA2APending({ sprint, env, fetchImpl: deps.fetch ?? null, persist });
     try {
       storagePrune = pruneDoubaoAcpLocalStorage({ env, sprintRoot: dir ?? sprint._recordDir ?? sprintStoreDir(env) });
     } catch (err) {
@@ -1398,7 +1374,7 @@ async function runRun({ flags, deps = {} }) {
     }
     const packets = sprint.packets.filter(shouldRunPacket);
     if (!packets.length) {
-      return { ok: true, sprintId: sprint.sprintId, ran: 0, skipped: true, reason: "no runnable packets", resetStale, storagePrune, stats: summarizeSprintPackets(sprint.packets) };
+      return { ok: true, sprintId: sprint.sprintId, ran: 0, skipped: true, reason: "no runnable packets", resetStale, a2aFlush, storagePrune, stats: summarizeSprintPackets(sprint.packets) };
     }
     // Worktrees are created lazily right before a slot launches, bounded by a
     // small concurrency window: this repo has 26k tracked files, so a single
@@ -1925,6 +1901,7 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
       resetStale,
       lowDisk,
       systemicPause,
+      a2aFlush,
       storagePrune,
       cleanup: { ...cleanupStats },
       freeDiskMb: diskFreeMb(sprint.repoRoot),
@@ -2517,6 +2494,7 @@ async function runNotify({ flags, deps = {} }) {
     reason: note?.reason ?? null,
     notification: note,
     a2aLogCount: Array.isArray(packet.a2aLog) ? packet.a2aLog.length : 0,
+    a2aOutboxPending: (Array.isArray(packet.a2aOutbox) ? packet.a2aOutbox : []).filter((entry) => entry?.status === "pending").length,
   };
 }
 
@@ -2680,6 +2658,44 @@ function runReopen({ flags }) {
     packetStatus: packet.status,
     stageHistory: packet.stageHistory,
     stats: summarizeSprintPackets(sprint.packets),
+  };
+}
+
+
+function runStageOverride({ flags }) {
+  const sprint = loadRecordOrThrow(flags);
+  const dir = flags.dir ? path.resolve(flags.dir) : null;
+  const packetId = String(flags.packet ?? "").trim();
+  if (!packetId) throw Object.assign(new Error("stage-override requires --packet packetId"), { code: "USAGE" });
+  const packet = (sprint.packets ?? []).find((p) => p.id === packetId);
+  if (!packet) throw Object.assign(new Error("packet not found: " + packetId), { code: "PACKET_NOT_FOUND", details: { packetId } });
+  const method = sprint.modeSnapshot?.method ?? sprint.modePlugin?.method ?? null;
+  if (!method || !Array.isArray(method.stages) || !method.stages.length) {
+    throw Object.assign(new Error("stage-override requires a mode with method stages"), { code: "STAGE_OVERRIDE_UNAVAILABLE" });
+  }
+  const input = { stage: String(flags.stage ?? "").trim() };
+  if (flags.method !== undefined) input.method = String(flags.method);
+  if (flags.role !== undefined) input.role = String(flags.role);
+  if (flags.practices !== undefined) input.practices = String(flags.practices);
+  if (flags["exit-criteria"] !== undefined) input.exitCriteria = String(flags["exit-criteria"]);
+  if (flags.note !== undefined) input.note = String(flags.note);
+  const outcome = recordStageOverride(packet, method, input, {
+    by: flags.by ?? "operator",
+    clear: Boolean(flags.clear),
+  });
+  refreshSprintStats(sprint);
+  if (flags.file) fs.writeFileSync(path.resolve(flags.file), JSON.stringify(sprint, null, 2) + "\n", "utf8");
+  else saveSprintRecord(sprint, { dir });
+  return {
+    ok: true,
+    sprintId: sprint.sprintId,
+    packetId,
+    action: outcome.action,
+    stageId: outcome.stageId,
+    override: outcome.override,
+    stageOverrides: outcome.stageOverrides,
+    stageOverrideLog: outcome.stageOverrideLog,
+    stageProgress: packet.stageProgress ?? null,
   };
 }
 
@@ -2943,6 +2959,7 @@ export async function sprintMain(argv = [], deps = {}) {
     else if (cmd === "owner") result = runOwner({ flags });
     else if (cmd === "notify") result = await runNotify({ flags, deps });
     else if (cmd === "reopen") result = runReopen({ flags });
+    else if (cmd === "stage-override") result = runStageOverride({ flags });
     else if (cmd === "judge") result = await runJudge({ flags, deps });
     else if (cmd === "integrate") result = await runIntegrate({ flags, deps });
     else if (cmd === "land") result = await runLand({ flags });
