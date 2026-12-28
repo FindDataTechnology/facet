@@ -54,8 +54,20 @@ for (const rel of domainsFiles) {
       failures.push(`${rel}: invalid object instance ${inst.ref || inst.id}: ${(inst.integrity?.errors || []).map((e) => e.code).join(",") || "unknown"}`);
     }
   }
+  if (!lib.skillCatalog || (lib.counts.skillCatalogSkills || 0) <= 0) {
+    failures.push(`${rel}: skills-catalog.json missing or empty (skills-resolve cannot gate unknown skills)`);
+  }
+  if ((lib.counts.capabilitySkillBindings || 0) <= 0) {
+    failures.push(`${rel}: capability-solution instances contain no resolved skill bindings`);
+  }
+  if ((lib.counts.skillCatalogWithMcpServers || 0) <= 0 || (lib.counts.skillCatalogUniqueMcpServers || 0) <= 0) {
+    failures.push(`${rel}: skills-catalog exposes no real MCP server dependencies (run objects/skill-catalog.mjs sync)`);
+  }
+  if ((lib.counts.skillCatalogWithMcpTools || 0) <= 0 || (lib.counts.skillCatalogMcpToolRefs || 0) <= 0) {
+    failures.push(`${rel}: skills-catalog exposes no MCP tool refs (run objects/skill-catalog.mjs sync)`);
+  }
   const s = mode.coverage.summary;
-  summaries.push(`${rel}: domains=${s.domains} required=${s.requiredDocuments} ok=${s.ok} missing=${s.missing} invalid=${s.invalid} templateMismatch=${s.templateMismatch} (store=${source})`);
+  summaries.push(`${rel}: domains=${s.domains} required=${s.requiredDocuments} ok=${s.ok} missing=${s.missing} invalid=${s.invalid} templateMismatch=${s.templateMismatch} skills=${lib.counts.capabilitySkillBindings || 0}/${lib.counts.uniqueBoundSkills || 0} catalog=${lib.counts.skillCatalogSkills || 0} mcp=${lib.counts.skillCatalogWithMcpServers || 0}skills/${lib.counts.skillCatalogUniqueMcpServers || 0}servers/${lib.counts.skillCatalogMcpToolRefs || 0}tools (store=${source})`);
 }
 
 if (liveBase) {
@@ -70,13 +82,25 @@ if (liveBase) {
       if (!lib?.ok) failures.push("live: /api/object-documents ok=false");
       else if (!mode?.coverage) failures.push("live: solution-design coverage missing");
       else {
+        if (!lib.skillCatalog || (lib.counts?.skillCatalogSkills || 0) <= 0) {
+          failures.push("live: skills-catalog missing or empty");
+        }
+        if ((lib.counts?.capabilitySkillBindings || 0) <= 0) {
+          failures.push("live: capability-solution instances contain no resolved skill bindings");
+        }
+        if ((lib.counts?.skillCatalogWithMcpServers || 0) <= 0 || (lib.counts?.skillCatalogUniqueMcpServers || 0) <= 0 || (lib.counts?.skillCatalogWithMcpTools || 0) <= 0 || (lib.counts?.skillCatalogMcpToolRefs || 0) <= 0) {
+          failures.push("live: skills-catalog missing real MCP server/tool dependencies (running build is outdated)");
+        }
+        if ((lib.counts?.invalidInstances || 0) > 0) {
+          failures.push(`live: ${lib.counts.invalidInstances} invalid object instance(s)`);
+        }
         for (const doc of mode.coverage.documents || []) {
           for (const item of doc.items || []) {
             if (item.status !== "ok") failures.push(`live ${item.domainId}: ${doc.id}=${item.status}${item.instanceId ? ` (${item.instanceId})` : ""}`);
           }
         }
         const s = mode.coverage.summary;
-        summaries.push(`live: domains=${s.domains} required=${s.requiredDocuments} ok=${s.ok} missing=${s.missing} invalid=${s.invalid} templateMismatch=${s.templateMismatch}`);
+        summaries.push(`live: domains=${s.domains} required=${s.requiredDocuments} ok=${s.ok} missing=${s.missing} invalid=${s.invalid} templateMismatch=${s.templateMismatch} skills=${lib.counts?.capabilitySkillBindings || 0}/${lib.counts?.uniqueBoundSkills || 0} catalog=${lib.counts?.skillCatalogSkills || 0} mcp=${lib.counts?.skillCatalogWithMcpServers || 0}skills/${lib.counts?.skillCatalogUniqueMcpServers || 0}servers/${lib.counts?.skillCatalogMcpToolRefs || 0}tools`);
       }
     }
   } catch (err) {

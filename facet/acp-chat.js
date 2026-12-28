@@ -53,6 +53,8 @@ import {
   resolveRegistryLaunch,
 } from "../server/acp-registry.js";
 import { loadHarnessConfig } from "./cli/harness-config.mjs";
+import { normalizeTokenUsage, ratesFor } from "../server/model-price-table.js";
+import { estimateTurnCost } from "../server/turn-pricing.js";
 import { registerChildProcess, unregisterChildProcess } from "../lib/temp-registry.mjs";
 import { permissionSurfaceStatus } from "../lib/rbac-directory.js";
 import { surfaceAlarm } from "../lib/rbac-surface-alarm.js";
@@ -193,7 +195,22 @@ export function resolveWorkspacePath(raw, { base = process.cwd(), home = os.home
   try {
     return fs.realpathSync(abs);
   } catch {
-    return abs;
+    // 目标尚不存在（如 fs/write_text_file 新建文件）：也要把最近的已存在祖先解析成
+    // 真实路径再拼回剩余段，否则 b/ 是指向 a/ 的符号链接时，新建文件能绕过目录策略
+    // 写进只读目录（us-rbac-local-directory「越界写入得到明确拒绝」）。
+    const tail = [];
+    let probe = abs;
+    for (;;) {
+      try {
+        const real = fs.realpathSync(probe);
+        return tail.length ? path.join(real, ...tail.reverse()) : real;
+      } catch {
+        const parent = path.dirname(probe);
+        if (parent === probe) return abs;
+        tail.push(path.basename(probe));
+        probe = parent;
+      }
+    }
   }
 }
 
@@ -5412,10 +5429,28 @@ export function registerAcpChatRoutes(
         const outcome = status === "done" ? "done" : status === "cancelled" ? "cancelled" : "error";
         const durationMs = Math.max(0, Number(turn?.durationMs) || Date.now() - monitoringStartedAt);
         const usage = turn?.usage && typeof turn.usage === "object" ? turn.usage : null;
-        const totalTokens =
-          Number(usage?.totalTokens) ||
-          (Number(usage?.inputTokens) || 0) + (Number(usage?.outputTokens) || 0) ||
-          null;
+        const model = turn?.model ?? session.record?.model ?? null;
+        const normalizedUsage = normalizeTokenUsage(usage);
+        const rawTotal = Number(usage?.totalTokens ?? usage?.total_tokens ?? usage?.total);
+        const totalTokens = normalizedUsage
+          ? normalizedUsage.input + normalizedUsage.output + normalizedUsage.cacheReadTokens + normalizedUsage.cacheWriteTokens
+          : Number.isFinite(rawTotal) && rawTotal > 0
+            ? Math.round(rawTotal)
+            : null;
+        let costUsd = null;
+        let costBasis = null;
+        if (normalizedUsage && model) {
+          try {
+            const rates = ratesFor(model);
+            const estimate = rates ? estimateTurnCost(normalizedUsage, rates) : null;
+            if (estimate) {
+              costUsd = estimate.inputUsd + estimate.outputUsd + estimate.cacheWriteUsd + estimate.cacheReadUsd;
+              costBasis = estimate.partial ? "partial" : estimate.free ? "free" : "price_table";
+            }
+          } catch {
+            /* pricing is advisory; token facts still land with cost=null */
+          }
+        }
         try {
           if (outcome === "done") {
             await agentMonitoring.publish({
@@ -5427,7 +5462,7 @@ export function registerAcpChatRoutes(
                 outcome,
                 durationMs,
                 ...(Number.isFinite(Number(totalTokens)) && totalTokens ? { tokensUsed: Number(totalTokens) } : {}),
-                model: turn?.model ?? session.record?.model ?? null,
+                model,
               },
             });
           } else if (outcome === "error") {
@@ -5440,7 +5475,7 @@ export function registerAcpChatRoutes(
                 outcome,
                 durationMs,
                 error: truncate(turn?.error || fallbackError?.message || "turn failed", 300),
-                model: turn?.model ?? session.record?.model ?? null,
+                model,
               },
             });
             await agentMonitoring.publish({
@@ -5464,6 +5499,14 @@ export function registerAcpChatRoutes(
             duration_ms: durationMs,
             room_id: req.body?.roomId ?? null,
             conversation_id: req.params.id,
+            prompt_tokens: normalizedUsage?.input ?? null,
+            completion_tokens: normalizedUsage?.output ?? null,
+            total_tokens: totalTokens,
+            cache_read_tokens: normalizedUsage?.cacheReadTokens ?? null,
+            cache_write_tokens: normalizedUsage?.cacheWriteTokens ?? null,
+            model,
+            cost_usd: costUsd,
+            cost_basis: costBasis,
           });
           if (usageRow && usageRow.ok === false) {
             log.warn?.(`[agent-monitoring] usage row failed: ${usageRow.error}`);

@@ -14,9 +14,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { sprintStoreDir, resolveSprintName } from "../lib/facet-sprint.js";
+import { sprintStoreDir, resolveSprintName, readSprintRecord, saveSprintRecord, decideSprintGate } from "../lib/facet-sprint.js";
 import { summarizeMethod } from "../lib/development-methods.js";
 import { initialGateResults, deriveStageProgress, summarizeGateResults, summarizeDocumentResults } from "../lib/development-gates.js";
+import { aggregateModeStats } from "../lib/development-mode-stats.js";
 
 const SPRINT_SCHEMA = "facet-sprint/1";
 
@@ -415,11 +416,17 @@ function publicRuntime(env, now, selectedRecord) {
   };
 }
 
-function publicGuide({ selectedId, repoRoot, env }) {
+function publicGuide({ selectedId, repoRoot, env, writeEnabled = false }) {
   const cwd = repoRoot || readJsonSafe(path.join(resolveDispatchDir(env), "sprint.heartbeat"))?.repo || null;
   return {
     readOnly: true,
     endpoint: "/api/tide/sprint",
+    approve: {
+      enabled: Boolean(writeEnabled),
+      method: "POST",
+      endpoint: "/api/tide/sprint/approve",
+      body: { sprintId: "sprintId", packetId: "pkt-001", gateId: "gateId", approved: true, by: "who（可选）", note: "备注（可选）" },
+    },
     dashboardUrl: "/sprint",
     dashboardHubUrl: "/#/dashboards",
     query: {
@@ -432,8 +439,9 @@ function publicGuide({ selectedId, repoRoot, env }) {
       "GET 只读；响应包含 selected（当前 sprint 摘要 + packets）、sprints（所有历史/当前 sprint 摘要）、pipeline（任务如何运行）、runtime（supervisor/runner/heartbeat/磁盘/日志尾部）。",
 "selected.sprintId 是稳定的机器批次 ID，selected.name（配合 selected.nameSource=explicit|auto）是看板主标题的人类可读名称；sprints[] 同样返回两者（显式 name 来自 sprint plan --name，否则由 storyGroups 动态推导）。",
       "selected.mode / modeName / modePlugin / storyGroups / modePlugin.materials / modePlugin.documents / modePlugin.method 描述本批使用的开发模式、story 分组、注入的辅助材料、文档交付物声明（固定 template id/version/digest）与方法层（阶段/门禁/角色/文档阶段绑定/记忆与 A2A 绑定）。",
-      "每个 packet 带 stageProgress（阶段完成/当前/阻塞）、gateResults + gateProgress（门禁通过/失败/待定）、documentResults + documentProgress（文档已产出/缺失/无效/待校验；format=object 的文档校验 object-template 实例结构与模板摘要），以及 memoryBinding（解析后的记忆 scope/key）。",
-      "选择开发模式：facet mode recommend --goal \"...\" --repo . 给出排序建议；facet mode validate --repo . 校验；facet mode use <id> --repo . 写入 ~/.facet/dispatch/dev-mode，supervisor 下一拍用新模式规划；tide-guide 的 tide-sprint 技能是同一套流程的人/智能体说明。",
+      "每个 packet 带 stageProgress（阶段完成/当前/阻塞）、gateResults + gateProgress（门禁通过/失败/待定）、documentResults + documentProgress（文档已产出/缺失/无效/待校验；format=object 的文档校验 object-template 实例结构与模板摘要）、gateApprovals/gateApprovalLog（人工/judge 裁决记录）以及 memoryBinding（解析后的记忆 scope/key）。manual/judge 门禁用 `facet sprint approve --id <sprintId> --packet <pktId> --gate <gateId> [--by who] [--note text] [--revoke]` 批准/撤销，通过后 packet 自动回到 awaiting_integration。",
+      "本地模式（capabilities.approve=true）可在 /sprint 看板详情直接批准/撤销 manual/judge 门禁，或 POST /api/tide/sprint/approve（body: {sprintId, packetId, gateId, approved, by?, note?}）；托管/登录模式不注册该写路由，仅提供只读投影。",
+      "选择开发模式：facet mode recommend --goal \"...\" --repo . 给出排序建议（默认附带历史完成率/重试率/耗时/门禁失败证据，--no-history 关闭）；facet mode stats 查看按模式汇总的历史效果；facet mode validate --repo . 校验；facet mode use <id> --repo . 写入 ~/.facet/dispatch/dev-mode，supervisor 下一拍用新模式规划；tide-guide 的 tide-sprint 技能是同一套流程的人/智能体说明。",
       "用 selected.packets[].status / statusColumn 判断哪些任务在跑、排队、完成或需要关注；lastError/summary/commitSha 给出结果。",
       "用 ?view=summary 拉轻量清单，用 ?id=<sprintId> 切换历史 sprint，用 ?status=... 或 ?column=... 过滤。",
       "pipeline 是固定流程说明；runtime.heartbeat.phase / freeMb / minFreeMb / cooldownUntil 解释泵当前节奏。",
@@ -446,8 +454,12 @@ function publicGuide({ selectedId, repoRoot, env }) {
         : "node facet/cli/facet.js sprint show --id <sprintId>",
       modes: "node facet/cli/facet.js mode list --repo .",
       modeRecommend: "node facet/cli/facet.js mode recommend --goal \"...\" --repo .",
+      modeStats: "node facet/cli/facet.js mode stats",
       modeUse: "node facet/cli/facet.js mode use <id|none> --repo .",
       modeValidate: "node facet/cli/facet.js mode validate --repo .",
+      sprintApprove: selectedId
+        ? `node facet/cli/facet.js sprint approve --id ${selectedId} --packet <pktId> --gate <gateId> [--by who] [--note text] [--revoke]`
+        : "node facet/cli/facet.js sprint approve --id <sprintId> --packet <pktId> --gate <gateId> [--by who] [--note text] [--revoke]",
       goalScan: "node facet/cli/facet.js goal scan --repo . --include-changes",
       list: "node facet/cli/facet.js sprint list",
     },
@@ -481,6 +493,8 @@ function compactPacket(packet) {
     documentProgress: packet.documentProgress ?? null,
     gateResults: Array.isArray(packet.gateResults) ? packet.gateResults : [],
     documentResults: Array.isArray(packet.documentResults) ? packet.documentResults : [],
+    gateApprovals: packet.gateApprovals && typeof packet.gateApprovals === "object" ? packet.gateApprovals : {},
+    ...(Array.isArray(packet.gateApprovalLog) ? { gateApprovalLog: packet.gateApprovalLog.slice(-20) } : {}),
   };
 }
 
@@ -491,9 +505,11 @@ export function readSprintSnapshot({
   status = null,
   column = null,
   view = null,
+  writeEnabled = false,
   now = Date.now(),
 } = {}) {
   const { root, records, messages } = loadStore(dir, env);
+  const modeStats = aggregateModeStats(records.map((entry) => entry.record));
   const dispatchDir = resolveDispatchDir(env);
   const heartbeat = readJsonSafe(path.join(dispatchDir, "sprint.heartbeat"));
   const requestedId = typeof id === "string" && id.trim() ? id.trim() : null;
@@ -519,13 +535,15 @@ export function readSprintSnapshot({
       service: "facet-tide-sprint",
       generatedAt: now,
       readOnly: true,
+      capabilities: { approve: Boolean(writeEnabled) },
       selectedId: null,
       selected: null,
       sprints: [],
       messages: [...messages, "no sprint records in store"],
+      modeStats,
       pipeline: SPRINT_PIPELINE,
       runtime: publicRuntime(env, now, null),
-      guide: publicGuide({ selectedId: null, repoRoot: null, env }),
+      guide: publicGuide({ selectedId: null, repoRoot: null, env, writeEnabled }),
     };
   }
 
@@ -562,13 +580,15 @@ export function readSprintSnapshot({
     service: "facet-tide-sprint",
     generatedAt: now,
     readOnly: true,
+    capabilities: { approve: Boolean(writeEnabled) },
     selectedId,
     selected,
     sprints,
     messages,
+    modeStats,
     pipeline: SPRINT_PIPELINE,
     runtime: publicRuntime(env, now, record),
-    guide: publicGuide({ selectedId, repoRoot: record.repoRoot || null, env }),
+    guide: publicGuide({ selectedId, repoRoot: record.repoRoot || null, env, writeEnabled }),
   };
 }
 
@@ -583,7 +603,31 @@ function corsHeaders(req) {
   };
 }
 
-export function registerSprintRoutes(app, { resolveUser } = {}) {
+function isCrossOriginRequest(req) {
+  const origin = req?.headers?.origin;
+  if (origin) {
+    let originHost = "";
+    try {
+      originHost = new URL(origin).host.toLowerCase();
+    } catch {
+      return true;
+    }
+    const host = String(req?.headers?.host || "").trim().toLowerCase();
+    if (!host || originHost !== host) return true;
+  }
+  const site = String(req?.headers?.["sec-fetch-site"] || "").toLowerCase();
+  return site === "cross-site";
+}
+
+const APPROVE_ERROR_STATUS = Object.freeze({
+  USAGE: 400,
+  PACKET_NOT_FOUND: 404,
+  GATE_NOT_FOUND: 404,
+  GATE_NOT_APPROVABLE: 409,
+  PACKET_ALREADY_INTEGRATED: 409,
+});
+
+export function registerSprintRoutes(app, { resolveUser, writeEnabled = false } = {}) {
   if (typeof resolveUser !== "function") {
     throw new TypeError("registerSprintRoutes requires resolveUser(req)");
   }
@@ -610,6 +654,7 @@ export function registerSprintRoutes(app, { resolveUser } = {}) {
         status: typeof req.query?.status === "string" ? req.query.status : null,
         column: typeof req.query?.column === "string" ? req.query.column : null,
         view: typeof req.query?.view === "string" ? req.query.view : null,
+        writeEnabled: Boolean(writeEnabled),
       });
       res.status(snapshot.ok === false ? 404 : 200).json(snapshot);
     } catch (err) {
@@ -621,4 +666,72 @@ export function registerSprintRoutes(app, { resolveUser } = {}) {
       });
     }
   });
+
+  // Local-only write face: direct approval from the /sprint board. Mounted
+  // ONLY when the process is in local loopback-no-login posture; hosted
+  // deployments do not register the handler at all (route-not-present).
+  if (writeEnabled) {
+    app.post("/api/tide/sprint/approve", (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      if (isCrossOriginRequest(req)) {
+        res.status(403).json({ ok: false, error: "cross_origin_forbidden", detail: "approve is only available same-origin" });
+        return;
+      }
+      const user = resolveUser(req);
+      if (!user) {
+        res.status(401).json({ ok: false, error: "Authentication required", loginUrl: "/auth/login" });
+        return;
+      }
+      const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+      const sprintId = String(body.sprintId ?? body.id ?? "").trim();
+      const packetId = String(body.packetId ?? body.packet ?? "").trim();
+      const gateId = String(body.gateId ?? body.gate ?? "").trim();
+      if (!sprintId || !packetId || !gateId) {
+        res.status(400).json({
+          ok: false,
+          error: "invalid_request",
+          code: "USAGE",
+          detail: "sprintId, packetId and gateId are required",
+        });
+        return;
+      }
+      const record = readSprintRecord(sprintId);
+      if (!record) {
+        res.status(404).json({ ok: false, error: "sprint_not_found", code: "SPRINT_NOT_FOUND", detail: "sprint not found: " + sprintId });
+        return;
+      }
+      const approved = body.revoke === true ? false : body.approved === undefined ? true : Boolean(body.approved);
+      try {
+        const decision = decideSprintGate(record, {
+          packetId,
+          gateId,
+          approved,
+          by: typeof body.by === "string" && body.by.trim() ? body.by : (user.email || "operator"),
+          note: typeof body.note === "string" ? body.note : "",
+        });
+        saveSprintRecord(record);
+        res.json({
+          ok: true,
+          sprintId,
+          packetId: decision.packetId,
+          gateId: decision.gateId,
+          approved: decision.approved,
+          approval: decision.approval,
+          statusChanged: decision.statusChanged,
+          packetStatus: decision.packetStatus,
+          blocking: decision.blocking,
+          gateResult: decision.gateResult,
+          stats: record.stats,
+        });
+      } catch (err) {
+        const status = APPROVE_ERROR_STATUS[err?.code] ?? 500;
+        res.status(status).json({
+          ok: false,
+          error: err?.code ? String(err.code).toLowerCase() : "sprint_approve_failed",
+          code: err?.code ?? "SPRINT_APPROVE_FAILED",
+          detail: String(err?.message ?? err).slice(0, 300),
+        });
+      }
+    });
+  }
 }

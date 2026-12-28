@@ -1,6 +1,6 @@
 ---
 name: tide-sprint
-description: 开发模式插件（fast-sprint / bdd / spec-driven / ddd / discovery / tdd）：用实时缺口扫描把蓝图故事 / 活跃 change 组织成 sprint，按模式注入辅助材料、方法层（阶段/执行门禁/角色）与文档交付物（file 文件校验或 object 对象实例校验），绑定 fd-memory/A2A，18 槽并发 worktree + 持久 ACP 会话自动集成落地，并在 /sprint 看板与只读 API 查看每包进度。当用户说快速迭代、快捷开发模式、开发模式插件、选/跑/看 sprint、看泵在跑什么、切换开发模式时使用。
+description: 开发模式插件（fast-sprint / bdd / spec-driven / ddd / discovery / tdd / hybrid）：用实时缺口扫描把蓝图故事 / 活跃 change 组织成 sprint，按模式注入辅助材料、方法层（阶段/执行门禁/角色）与文档交付物（file 文件校验或 object 对象实例校验），绑定 fd-memory/A2A，18 槽并发 worktree + 持久 ACP 会话自动集成落地，并在 /sprint 看板与只读 API 查看每包进度。当用户说快速迭代、快捷开发模式、开发模式插件、选/跑/看 sprint、看泵在跑什么、切换开发模式时使用。
 allowed-tools: Bash(facet:*), Bash(tide:*), Bash(node:*), Bash(git:*)
 license: MIT
 metadata:
@@ -12,7 +12,7 @@ metadata:
 
 > **第 0 步：入口自检**：`tide` → `facet tide` → `npx --yes @finddatatechnology/facet tide` 逐级试；档位与降级见 `tide-onboard`。
 
-`tide-sprint` 是开发模式插件驱动的快速迭代面：`modes/<id>/mode.json` 声明实时扫描来源、story 分组方式、并发/批量上限、执行默认值、提示词、辅助材料、固定模板文档计划与可选 `method`（阶段 `stages` / 可执行门禁 `gates` / 角色 `roles` / 记忆与 A2A `bindings`）；`documents[].stage` 必须引用 method 声明的 stage。内置模式：`fast-sprint`（Scrum 敏捷交付）、`bdd`、`spec-driven`、`ddd`、`discovery`、`tdd`。内核共用 worktree、持久 ACP 会话、额度续跑、串行集成、自动落地与 `/sprint` 看板。它不是 backlog 波次（单 change 派发走 `tide-dispatch`），也不替代 deep 车道的目标契约与厚 change（见 `tide-flow`）。
+`tide-sprint` 是开发模式插件驱动的快速迭代面：`modes/<id>/mode.json` 声明实时扫描来源、story 分组方式、并发/批量上限、执行默认值、提示词、辅助材料、固定模板文档计划与可选 `method`（阶段 `stages` / 可执行门禁 `gates` / 角色 `roles` / 记忆与 A2A `bindings`）；`documents[].stage` 必须引用 method 声明的 stage。内置模式：`fast-sprint`（Scrum 敏捷交付）、`bdd`、`spec-driven`、`ddd`、`discovery`、`tdd`、`hybrid`（阶段级组合 Discovery→DDD→BDD→TDD→验证→DevOps）。阶段可选声明 `method` 与 `practices`，用于在同一模式内表达阶段级方法选择。内核共用 worktree、持久 ACP 会话、额度续跑、串行集成、自动落地与 `/sprint` 看板。它不是 backlog 波次（单 change 派发走 `tide-dispatch`），也不替代 deep 车道的目标契约与厚 change（见 `tide-flow`）。
 
 ## 何时用
 - 用户要「快速迭代 / 快捷开发模式 / 开发模式插件 / 多 story 高并发实现 / 让泵自动消耗实时缺口」。
@@ -24,18 +24,20 @@ metadata:
 facet mode list --repo .                     # 可用模式、校验状态与 active 模式
 facet mode show --id fast-sprint --repo .    # 规划策略/执行默认值/方法层(阶段/门禁/角色/绑定)/材料与文档摘要
 facet mode validate --repo .                 # schema/材料路径/内容/documents(含模板 pin)/method/bindings 校验
-facet mode recommend --goal "做领域建模和限界上下文" --repo .   # 给 AI/客户排序建议
+facet mode recommend --goal "做领域建模和限界上下文" --repo .   # 给 AI/客户排序建议（默认附带历史完成率/重试率/耗时证据，--no-history 关闭，--sprint-dir 指定历史目录）
+facet mode stats --sprint-dir <dir>           # 按模式汇总 sprint 历史效果（sprints/完成率/重试率/耗时/文档问题/门禁失败）
 facet mode use fast-sprint --repo .          # 校验后写 active 模式，泵下一拍生效
 facet sprint plan --repo . --mode fast-sprint --dry-run
 facet sprint plan --repo . --mode recommend --goal "先写规格和接口契约" --dry-run   # 按目标直接选模式
 facet sprint loop --repo . --mode fast-sprint --capacity 18 --limit 200 --auto-land --land-remote gitee
+facet sprint approve --id <sprintId> --packet pkt-001 --gate <gateId> --by <who> --note "..."   # 批准 required manual/judge 门禁（--revoke 撤销）
 facet sprint status --id <sprintId>
 ```
 仓库存在 `modes/fast-sprint/mode.json` 时 `facet sprint plan/loop` 默认加载 fast-sprint；`--mode <id>` 指定其他模式，`--mode none` 关闭模式注入回退旧行为。常驻泵由 `scripts/tide-sprint-supervisor.mjs` 拉起 `loop`，通常不用手跑；源码树内可用 `node facet/cli/facet.js ...` 等价调用（需含开发模式改动的 CLI 版本）。
 
 ## 看进度与运行态
 - 看板：`http://127.0.0.1:3155/sprint`（`#/dashboards` → Tide 快速冲刺看板）；顶部以批次 `name` 为主标题、`sprintId` 为副标题，并显示开发模式、开发方法（阶段/门禁数）、辅助材料份数、文档计划与 Story 分组数；卡片显示每包阶段/门禁/文档进度，详情显示阶段进度、方法门禁（含 check/detail）、文档产出（路径与 present/missing/invalid/unverified，对象文档显示 instance.json 与校验错误）、记忆绑定与 A2A 上报结果。批次可用 `--name` 显式命名，否则按 `storyGroups` 自动命名；API/CLI 返回 `name` 与 `nameSource`（`explicit|auto`）。
-- 只读 API：`GET /api/tide/sprint`（`?id=<sprintId>`、`?status=running,queued`、`?view=summary`）；`selected.modePlugin` 含 `materials`、`documents`（含 `format`）与 `method`（含 bindings），packet 带 `documents`、`stageProgress`、`gateResults`、`documentResults`（对象文档含 `object` 校验详情）、`documentProgress`（含 `invalid`）、`memoryBinding`、`a2aNotification`；`selected` 与 `sprints[]` 均带 `name`/`nameSource`。
+- 只读 API：`GET /api/tide/sprint`（`?id=<sprintId>`、`?status=running,queued`、`?view=summary`）；接口顶层含 `modeStats`（按模式汇总的历史效果），`selected.modePlugin` 含 `materials`、`documents`（含 `format`）与 `method`（含 bindings），packet 带 `documents`、`stageProgress`、`gateResults`、`documentResults`（对象文档含 `object` 校验详情）、`documentProgress`（含 `invalid`）、`gateApprovals`/`gateApprovalLog`（人工/judge 裁决记录）、`capabilities.approve`（当前是否暴露本地审批写面）、`memoryBinding`、`a2aNotification`；`selected` 与 `sprints[]` 均带 `name`/`nameSource`。
 - 运行脉搏：`~/.facet/dispatch/sprint.heartbeat`（含 `devMode`/`capacity`/`freeMb`/`phase`）与 `sprint-runner.json`；模式优先级 `TIDE_DEV_MODE` / `TIDE_SPRINT_DEV_MODE` > `~/.facet/dispatch/dev-mode` > 默认 `fast-sprint`。
 
 ## Handle states
@@ -43,7 +45,7 @@ facet sprint status --id <sprintId>
 - **If 无新缺口**：`loop` 返回 `reason: "no gaps"`，不留空记录；supervisor 冷却后重扫。
 - **If 低磁盘**：`paused_low_disk` 保留 `queued`，等待回收/在跑会话收尾；不要手动删历史 sprint 记录。
 - **If 系统级 ACP 故障**：`paused_systemic_acp`，supervisor 冷却后复用同 sprint；`interrupted` 包会按会话/新批次续跑。
-- **If 包被门禁阻断**：状态为 `verify_failed`，看 `packet.lastError`、`gateResults` 与 `documentResults`（`documents-required`：file 文档缺失/空文件，或 object 文档 draft/占位符/schema/refs/模板 pin 校验失败；`result-done` 未标 DONE；自定义 `command` 失败；required manual/judge 未批准）；修复后用 `--force --only <pkt>` 重跑。`format=object` 的必选文档按提示词给出的 `docs/tide/sprints/<sprintId>/<packetId>-*` 目录补全 `instance.json` 并设 `status=review/approved`；`file` 文档按声明路径写入且非空。
+- **If 包被门禁阻断**：状态为 `verify_failed`，看 `packet.lastError`、`gateResults` 与 `documentResults`（`documents-required`：file 文档缺失/空文件，或 object 文档 draft/占位符/schema/refs/模板 pin 校验失败；`documents-stage`：只检查绑定到该门禁 `stage` 的必选文档，缺失时把阻断归因到对应阶段（如 hybrid 的 `discover-docs`/`model-docs`/`specify-docs`/`implement-docs`/`delivery-docs`）；`result-done` 未标 DONE；自定义 `command` 失败；required manual/judge 未批准——用 `facet sprint approve --id <sprintId> --packet <pktId> --gate <gateId> --by <who> --note "..."` 批准，批准最后一个阻断门禁后自动回到 `awaiting_integration`，`--revoke` 撤销；本地 `/sprint` 看板详情也直接提供 manual/judge 批准/撤销按钮、备注输入和审批记录展示，写面 `POST /api/tide/sprint/approve` 仅在本地 loopback 无登录模式注册并做同源校验，托管模式只读且 `capabilities.approve=false`；被门禁卡住的包不会被 `integrate` 合并）；修复后用 `--force --only <pkt>` 重跑。内置七种模式的文档都是 `format=object`：按提示词给出的 `docs/tide/sprints/<sprintId>/<packetId>-*` 目录补全 `instance.json` 的 `blocks` 并设 `status=review/approved`；BDD/DDD/Discovery/Spec-Driven/TDD 分别使用专用模板 `doc-bdd-scenarios` / `doc-ddd-domain-model` / `doc-discovery-brief` / `doc-spec-driven-spec` / `doc-tdd-test-plan`（摘要共享 `doc-change-summary`）；`hybrid` 同时绑定上述五个模板且全部必选，并在行为规格后设置需 `sprint approve` 或看板批准的 `method-review` judge 门禁；`file` 文档仍按声明路径写入且非空。
 - **If 合并冲突**：自动从最新集成分支重试一次，仍冲突标 `merge_conflict` 进入需关注；后续批次按候选有界自动重入，或用 `facet sprint run --id <sprintId> --force --only <pkt>` 手工重跑。
 - **If 自动落 main 失败**：集成分支保留，sprint 保持 `partially_integrated`，看 `integration.lastLandError`；未落地的 `integrated` 包会被下一批规划自动释放重做（带 `prior.landFailed` 提示），也可用 `facet sprint land --id <sprintId>` 重试。
 - **If 已落地/`no_changes` 但缺口仍在**：默认给 1 次收口包（`prior.closure`，`FACET_SPRINT_CLOSURE_PASSES` 可调，0 关闭），change 补完/归档，story 补可执行证据 change 并登记 `links.changes`（禁止手改 `status: verified`）；收口包落地后仍命中则重新跳过。

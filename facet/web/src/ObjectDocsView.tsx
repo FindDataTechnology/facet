@@ -4,7 +4,7 @@
 // change logs and mode document plans visible alongside their content.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { lt } from "./local-i18n";
+import { lt, ltFmt } from "./local-i18n";
 import { Container, Measure, Rail } from "./Container";
 
 type TemplateRef = { id: string; version: string; digest: string };
@@ -17,6 +17,11 @@ type Integrity = {
 type DocStats = {
   capabilities?: number;
   capabilityStatuses?: Record<string, number>;
+  capabilitiesWithSkills?: number;
+  capabilitySkillBindings?: number;
+  capabilityToolkitBindings?: number;
+  boundSkills?: string[];
+  boundToolkits?: string[];
   profiles?: number;
   evidence?: number;
   evidenceStatuses?: Record<string, number>;
@@ -90,6 +95,7 @@ type ObjectDocSummary = {
   mode: { id: string; stage?: string } | null;
   summary: string;
   stats: DocStats;
+  skillDependencies?: { mcpServers: string[]; mcpTools: string[]; missingSkills: number };
   integrity: Integrity;
   changelogCount: number;
 };
@@ -109,6 +115,11 @@ type LibraryPayload = {
     pilotCapabilityDocuments: number;
     capabilityAtoms: number;
     capabilityAtomStatuses: Record<string, number>;
+    capabilitiesWithSkills?: number;
+    capabilitySkillBindings?: number;
+    capabilityToolkitBindings?: number;
+    uniqueBoundSkills?: number;
+    uniqueBoundToolkits?: number;
     domainCapabilityAtoms: number;
     domainCapabilityAtomStatuses: Record<string, number>;
     profiles: number;
@@ -119,13 +130,31 @@ type LibraryPayload = {
     domainGaps: number;
     documentPlanModes?: number;
     uncoveredDomains?: number;
+    skillCatalogSkills?: number;
+    skillCatalogToolkits?: number;
+    skillCatalogWithMcpServers?: number;
+    skillCatalogUniqueMcpServers?: number;
+    skillCatalogWithMcpTools?: number;
+    skillCatalogUniqueMcpTools?: number;
+    skillCatalogMcpToolRefs?: number;
   };
+  skillCatalog?: {
+    schema: string;
+    generatedAt?: string | null;
+    skills: number;
+    toolkits: number;
+    withMcpServers: number;
+    uniqueMcpServers?: number;
+    withMcpTools?: number;
+    uniqueMcpTools?: number;
+    mcpToolRefs?: number;
+  } | null;
   documentCoverage?: { modeId: string; domains: number; requiredDocuments: number; ok: number; missing: number; invalid: number; templateMismatch: number; allCovered: boolean }[];
   templates: ObjectTemplate[];
   modes: ModePlan[];
   instances: ObjectDocSummary[];
 };
-type CapabilityBlock = { id: string; summary: string; status: string; roles?: string[] };
+type CapabilityBlock = { id: string; summary: string; status: string; roles?: string[]; skills?: string[]; toolkits?: string[] };
 type ProfileBlock = {
   role: string;
   required: string[];
@@ -167,11 +196,24 @@ type ObjectDocDetail = ObjectDocSummary & {
   migrations?: unknown[];
   templateDetail: TemplateDetail | null;
 };
+type SkillDetail = {
+  id: string;
+  name: string;
+  description: string;
+  sources: string[];
+  mcpServers: string[];
+  mcpTools: string[];
+  packId?: string;
+  packName?: string;
+  missing?: boolean;
+};
 type DetailPayload = {
   ok: boolean;
   schema: string;
   generatedAt: string;
   store: { source: string };
+  skillCatalog?: LibraryPayload["skillCatalog"];
+  skillDetails?: Record<string, SkillDetail>;
   document: ObjectDocDetail;
 };
 
@@ -279,6 +321,11 @@ function DocumentCard({ doc, zh }: { doc: ObjectDocSummary; zh: boolean }) {
             <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-primary">{declared} {lt("已声明")}</span>
             {prototype ? <span className="rounded-md bg-warning/10 px-1.5 py-0.5 font-mono text-warning">{prototype} {lt("试点")}</span> : null}
             {planned ? <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-muted-foreground">{planned} {lt("规划中")}</span> : null}
+            {(stats.capabilitySkillBindings ?? 0) > 0 ? (
+              <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-primary" title={`${stats.capabilitiesWithSkills ?? 0}/${stats.capabilities ?? 0} ${lt("个能力已绑定")}`}>
+                {stats.capabilitySkillBindings} {lt("技能绑定")}
+              </span>
+            ) : null}
             <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono">{stats.profiles ?? 0} {lt("岗位")}</span>
             <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono">{stats.gaps ?? 0} {lt("缺口")}</span>
           </div>
@@ -423,6 +470,23 @@ export function ObjectDocsView() {
           value={counts.invalidInstances === 0 ? `${counts.instances}/${counts.instances}` : `${counts.instances - counts.invalidInstances}/${counts.instances}`}
           label={lt("实例校验通过")}
         />
+        <div className="col-span-2 flex flex-wrap items-center gap-1.5 md:col-span-4" data-testid="object-skill-summary">
+          <Pill>{lt("技能目录")} {counts.skillCatalogSkills ?? 0} skills · {counts.skillCatalogToolkits ?? 0} toolkits</Pill>
+          <Pill tone="border-primary/35 text-primary">
+            {lt("能力技能绑定")} {counts.capabilitySkillBindings ?? 0}（{counts.capabilitiesWithSkills ?? 0}/{counts.capabilityAtoms ?? 0} {lt("能力")} · {counts.uniqueBoundSkills ?? 0} {lt("个技能")}）
+          </Pill>
+          {(counts.skillCatalogWithMcpServers ?? 0) > 0 ? (
+            <Pill tone="border-warning/55 text-warning">
+              {ltFmt("技能 MCP 依赖：{{0}} 技能 → {{1}} servers · {{2}} 技能 → {{3}} tool refs（{{4}} unique）", [
+                counts.skillCatalogWithMcpServers ?? 0,
+                counts.skillCatalogUniqueMcpServers ?? 0,
+                counts.skillCatalogWithMcpTools ?? 0,
+                counts.skillCatalogMcpToolRefs ?? 0,
+                counts.skillCatalogUniqueMcpTools ?? 0,
+              ])}
+            </Pill>
+          ) : null}
+        </div>
       </section>
 
       <section className="grid gap-3 rounded-xl border border-border bg-muted/20 p-4 md:grid-cols-2 lg:grid-cols-4" data-testid="object-mechanism">
@@ -451,7 +515,7 @@ export function ObjectDocsView() {
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/10 font-mono text-[0.7rem] text-primary">4</span>
           <div className="min-w-0">
             <div className="text-sm font-medium">{lt("模板驱动生成与门禁")}</div>
-            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{lt("文档计划 + 模板 prompt/schema/checks 驱动生成；校验失败带错误重试，合规才入库；新领域缺文档或模板漂移会被覆盖门禁阻断。")}</p>
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{lt("文档计划 + 模板 prompt/schema/checks 驱动生成；能力 skills/toolkits 必须解析到技能目录（未知技能 fail-closed），校验失败带错误重试，合规才入库；新领域缺文档或模板漂移会被覆盖门禁阻断。")}</p>
           </div>
         </div>
       </section>
@@ -695,6 +759,18 @@ export function ObjectDocDetailView({ id }: { id: string }) {
   const doc = data.document;
   const blocks = doc.blocks || {};
   const caps = blocks.capabilities || [];
+  const capabilitySkillBindings = caps.reduce((n, cap) => n + (Array.isArray(cap.skills) ? cap.skills.length : 0), 0);
+  const capabilitiesWithSkills = caps.filter((cap) => Array.isArray(cap.skills) && cap.skills.length > 0).length;
+  const skillDetails = data.skillDetails || {};
+  const skillIds = Array.from(new Set<string>([
+    ...(doc.stats?.boundSkills || []),
+    ...caps.flatMap((cap) => (Array.isArray(cap.skills) ? cap.skills : [])),
+  ]));
+  const skillRows: SkillDetail[] = skillIds.map((sid) => skillDetails[sid] || {
+    id: sid, name: sid, description: "", sources: [], mcpServers: [], mcpTools: [],
+  });
+  const skillMcpServers = Array.from(new Set(skillRows.flatMap((sk) => sk.mcpServers))).sort();
+  const skillMcpToolRefs = skillRows.reduce((n, sk) => n + sk.mcpTools.length, 0);
   const profiles = blocks.profiles || [];
   const evidence = blocks.evidence || [];
   const gaps = blocks.gaps || [];
@@ -706,6 +782,7 @@ export function ObjectDocDetailView({ id }: { id: string }) {
   const domain = docDomainLabel(doc, zh);
   const sections = [
     caps.length ? { id: "obj-capabilities", label: `${lt("能力原子")} ${caps.length}` } : null,
+    skillRows.length ? { id: "obj-skills", label: `${lt("技能与 MCP 依赖")} ${skillRows.length}` } : null,
     profiles.length ? { id: "obj-profiles", label: `${lt("岗位档案")} ${profiles.length}` } : null,
     evidence.length ? { id: "obj-evidence", label: `${lt("证据")} ${evidence.length}` } : null,
     gaps.length ? { id: "obj-gaps", label: `${lt("缺口")} ${gaps.length}` } : null,
@@ -808,6 +885,10 @@ export function ObjectDocDetailView({ id }: { id: string }) {
                 <div className="rounded-md bg-muted/60 px-2 py-1.5"><span className="font-mono text-foreground">{profiles.length}</span> <span className="text-muted-foreground">{lt("岗位")}</span></div>
                 <div className="rounded-md bg-muted/60 px-2 py-1.5"><span className="font-mono text-foreground">{evidence.length}</span> <span className="text-muted-foreground">{lt("证据")}</span></div>
                 <div className="rounded-md bg-muted/60 px-2 py-1.5"><span className="font-mono text-foreground">{gaps.length}</span> <span className="text-muted-foreground">{lt("缺口")}</span></div>
+                <div className="col-span-2 rounded-md bg-muted/60 px-2 py-1.5">
+                  <span className="font-mono text-foreground">{capabilitySkillBindings}</span>{" "}
+                  <span className="text-muted-foreground">{lt("技能绑定")} · {capabilitiesWithSkills}/{caps.length} {lt("个能力已绑定")}</span>
+                </div>
               </div>
             ) : null}
           </nav>
@@ -826,9 +907,72 @@ export function ObjectDocDetailView({ id }: { id: string }) {
                       {cap.roles?.length ? <span className="text-[0.7rem] text-muted-foreground">{cap.roles.length} {lt("个岗位引用")}</span> : null}
                     </div>
                     <p className="mt-2 text-sm leading-6">{cap.summary}</p>
+                    {cap.skills?.length ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[0.68rem] font-medium text-muted-foreground">{lt("技能绑定")}</span>
+                        {cap.skills.map((sk) => <code key={sk} title={skillDetails[sk]?.description || sk} className="rounded border border-primary/25 bg-primary/5 px-1.5 py-0.5 font-mono text-[0.68rem] text-primary">{sk}</code>)}
+                      </div>
+                    ) : null}
+                    {cap.toolkits?.length ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[0.68rem] font-medium text-muted-foreground">{lt("工具包")}</span>
+                        {cap.toolkits.map((tk) => <code key={tk} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.68rem]">{tk}</code>)}
+                      </div>
+                    ) : null}
                     {cap.roles?.length ? (
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {cap.roles.map((r) => <Pill key={r}>{r}</Pill>)}
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {skillRows.length ? (
+            <section className="space-y-3">
+              <SectionHeading id="obj-skills" kicker="SKILLS & MCP" title={lt("技能与 MCP 依赖")} count={skillRows.length} />
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/20 px-3 py-2 text-[0.72rem] text-muted-foreground">
+                <span>{lt("本方案绑定技能")} <span className="font-mono text-foreground">{skillRows.length}</span></span>
+                <span>·</span>
+                <span>{lt("声明 MCP server")} <span className="font-mono text-foreground">{skillMcpServers.length}</span></span>
+                <span>·</span>
+                <span>{lt("MCP tool 引用")} <span className="font-mono text-foreground">{skillMcpToolRefs}</span></span>
+                {data.skillCatalog?.generatedAt ? <span className="ml-auto">{lt("目录生成于")} <span className="font-mono">{data.skillCatalog.generatedAt}</span></span> : null}
+              </div>
+              <ul className="space-y-2">
+                {skillRows.map((sk) => (
+                  <li key={sk.id} className="rounded-lg border border-border bg-card p-3.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="rounded border border-primary/25 bg-primary/5 px-1.5 py-0.5 font-mono text-[0.72rem] text-primary">{sk.id}</code>
+                      {sk.packName ? <Pill>{sk.packName}</Pill> : null}
+                      {sk.missing ? <Pill tone="border-destructive/50 text-destructive">{lt("目录中未找到该技能")}</Pill> : null}
+                    </div>
+                    {sk.description ? (
+                      <p className="mt-2 text-sm leading-6">{sk.description}</p>
+                    ) : !sk.missing ? (
+                      <p className="mt-2 text-xs text-muted-foreground">{lt("技能目录未提供描述")}</p>
+                    ) : null}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[0.68rem] font-medium text-muted-foreground">{lt("MCP server")}</span>
+                      {sk.mcpServers.length ? sk.mcpServers.map((server) => (
+                        <code key={server} className="rounded border border-warning/40 bg-warning/5 px-1.5 py-0.5 font-mono text-[0.68rem] text-warning">{server}</code>
+                      )) : <span className="text-[0.68rem] text-muted-foreground">{lt("无外部 MCP 依赖")}</span>}
+                    </div>
+                    {sk.mcpTools.length ? (
+                      <details className="mt-2 text-[0.7rem]">
+                        <summary className="cursor-pointer text-muted-foreground">
+                          {lt("MCP tool 引用")} <span className="font-mono text-foreground">{sk.mcpTools.length}</span>
+                        </summary>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {sk.mcpTools.map((tool) => <code key={tool} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.66rem]">{tool}</code>)}
+                        </div>
+                      </details>
+                    ) : null}
+                    {sk.sources.length ? (
+                      <div className="mt-2 break-all text-[0.66rem] leading-4 text-muted-foreground">
+                        {lt("来源")}：{sk.sources.join(" · ")}
                       </div>
                     ) : null}
                   </li>
