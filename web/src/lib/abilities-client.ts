@@ -152,6 +152,87 @@ export interface VersionedAbilityMountRefreshResult {
   }>;
 }
 
+export interface VersionedAbilityDiffWarning {
+  code: string;
+  message: string;
+}
+
+export interface VersionedAbilityMcpServerSummary {
+  registryName: string;
+  allowTools: string[];
+  required: boolean;
+}
+
+export interface VersionedAbilityMcpChange {
+  registryName: string;
+  allowToolsAdded: string[];
+  allowToolsRemoved: string[];
+  requiredFrom: boolean;
+  requiredTo: boolean;
+}
+
+export interface VersionedAbilityDiff {
+  schema: string;
+  abilityId: string | null;
+  fromVersion: string | null;
+  toVersion: string | null;
+  bump: string;
+  changed: boolean;
+  breaking: {
+    declared: boolean;
+    previouslyDeclared: boolean;
+    semverMajor: boolean;
+    notes: string | null;
+  };
+  contract: {
+    changed: boolean;
+    fields: Array<{ field: string; from: unknown; to: unknown }>;
+  };
+  skills: {
+    added: string[];
+    removed: string[];
+    changed: string[];
+    unchangedCount: number;
+  };
+  mcpServers: {
+    added: VersionedAbilityMcpServerSummary[];
+    removed: VersionedAbilityMcpServerSummary[];
+    changed: VersionedAbilityMcpChange[];
+    unchangedCount: number;
+  };
+  permissions: { added: string[]; removed: string[] };
+  metadata: { changedFields: string[] };
+  changedSections?: Record<string, boolean>;
+  warnings: VersionedAbilityDiffWarning[];
+}
+
+export interface VersionedAbilityMountImpactEntry {
+  mountId: string;
+  agentId: string | null;
+  mode: string;
+  before: { version: string | null; digest: string | null };
+  after?: { version: string | null; digest: string | null };
+  digestChanged?: boolean;
+  errors?: Array<{ abilityId?: string; error?: string; range?: string; lifecycle?: { status?: string; replacedBy?: unknown } }>;
+}
+
+export interface VersionedAbilityChannelImpact {
+  schema: string;
+  abilityId: string;
+  channel: string;
+  fromVersion: string | null;
+  toVersion: string;
+  unchanged: boolean;
+  mounts: {
+    totalConsumers: number;
+    affectedCount: number;
+    unchangedCount: number;
+    blockedCount: number;
+    affected: VersionedAbilityMountImpactEntry[];
+    blocked: VersionedAbilityMountImpactEntry[];
+  };
+}
+
 export interface VersionedAbilityStats {
   abilities: {
     total: number;
@@ -169,15 +250,57 @@ export interface VersionedAbilityStats {
     total: number;
     resident: number;
     spawn: number;
+    stale?: number;
     byAbility: Array<{ id: string; mounts: number }>;
+  };
+  mountEvents?: {
+    total: number;
+    byKind: Record<string, number>;
   };
   executions: {
     total: number;
     last30d: number;
     byHarness: Record<string, number>;
   };
+  contract?: {
+    events: number;
+    ok: number;
+    blocked: number;
+    violations: number;
+    byCode: Record<string, number>;
+  };
+  grants?: {
+    total: number;
+    byScope: Record<string, number>;
+  };
   channelEvents: number;
   relations: number;
+}
+
+export interface VersionedAbilityGrant {
+  scopeType: "agent" | "pack";
+  scopeId: string;
+  permissions: string[];
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+export interface VersionedAbilityContractEvent {
+  id: string;
+  mountId: string | null;
+  agentId: string | null;
+  sessionId: string | null;
+  taskId: string | null;
+  harness: string | null;
+  mode: string | null;
+  digest: string | null;
+  abilities: string[];
+  abilityEntries?: Array<{ id: string; version: string | null; digest: string | null }>;
+  contract: (Record<string, unknown> & { grantedPermissionsSource?: string }) | null;
+  ok: boolean;
+  violations: Array<Record<string, unknown>>;
+  error: string | null;
+  createdAt: string;
 }
 
 export interface VersionedAbilityCatalogResponse {
@@ -201,6 +324,146 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export async function getVersionedAbilityDiff(
+  id: string,
+  from: string,
+  to: string,
+): Promise<VersionedAbilityDiff> {
+  const params = new URLSearchParams({ from, to });
+  const data = await getJson<{ ok?: boolean; diff: VersionedAbilityDiff }>(
+    `/api/abilities/${encodeURIComponent(id)}/diff?${params.toString()}`,
+  );
+  return data.diff;
+}
+
+export async function getVersionedAbilityChannelImpact(
+  id: string,
+  channel: string,
+  version: string,
+): Promise<{ impact: VersionedAbilityChannelImpact; diff: VersionedAbilityDiff | null }> {
+  const params = new URLSearchParams({ version });
+  const data = await getJson<{
+    ok?: boolean;
+    impact: VersionedAbilityChannelImpact;
+    diff?: VersionedAbilityDiff | null;
+  }>(`/api/abilities/${encodeURIComponent(id)}/channels/${encodeURIComponent(channel)}/impact?${params.toString()}`);
+  return { impact: data.impact, diff: data.diff ?? null };
+}
+
+export interface VersionedAbilityHealthContract {
+  events: number;
+  window: number;
+  windowOk?: number;
+  windowBlocked?: number;
+  windowViolations?: number;
+  ok: number;
+  blocked: number;
+  violations: number;
+  byCode: Record<string, number>;
+  okRate: number | null;
+  blockedRate: number | null;
+  windowOkRate?: number | null;
+  windowBlockedRate?: number | null;
+  windowViolationRate?: number | null;
+  lastAt: string | null;
+}
+
+export interface VersionedAbilityHealthOutcomeMetric {
+  observed: number;
+  total: number;
+  avg: number | null;
+}
+
+export interface VersionedAbilityHealthOutcomes {
+  total: number;
+  withOutcome: number;
+  success: number;
+  failed: number;
+  cancelled: number;
+  unknown: number;
+  durationMs: VersionedAbilityHealthOutcomeMetric;
+  tokens: VersionedAbilityHealthOutcomeMetric;
+  costUsd: VersionedAbilityHealthOutcomeMetric;
+  turns: VersionedAbilityHealthOutcomeMetric;
+  successRate: number | null;
+  failureRate: number | null;
+  lastAt: string | null;
+}
+
+export interface VersionedAbilityHealthVersion {
+  version: string;
+  digest: string | null;
+  publishedAt: string | null;
+  lifecycle: string;
+  replacedBy: unknown;
+  channels: string[];
+  mounts: { total: number; resident: number; spawn: number };
+  executions: { total: number; window: number; lastAt: string | null };
+  outcomes: VersionedAbilityHealthOutcomes;
+  contract: VersionedAbilityHealthContract;
+}
+
+export interface VersionedAbilityRollout {
+  schema: string;
+  abilityId: string;
+  channel: string;
+  version: string;
+  baselineVersion: string;
+  percentage: number;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+export interface VersionedAbilityPromotionBlocker {
+  code: string;
+  message: string;
+  have?: number;
+  require?: number;
+  value?: number;
+  threshold?: number;
+}
+
+export interface VersionedAbilityPromotionEvaluation {
+  schema: string;
+  abilityId: string;
+  channel: string;
+  fromVersion: string | null;
+  toVersion: string | null;
+  decision: "allow" | "confirmation_required" | "blocked";
+  blockers: VersionedAbilityPromotionBlocker[];
+  highRisk: Array<{ code: string; message: string }>;
+  requiresConfirmation: boolean;
+  signals: Record<string, number | null>;
+}
+
+export interface VersionedAbilityHealth {
+  schema: string;
+  abilityId: string;
+  generatedAt: string;
+  windowDays: number;
+  stableVersion: string | null;
+  latestVersion: string | null;
+  channels: Record<string, string>;
+  versions: VersionedAbilityHealthVersion[];
+  mounts: {
+    total: number;
+    resident: number;
+    spawn: number;
+    stale: number;
+    byVersion: Record<string, number>;
+  };
+  executions: {
+    total: number;
+    window: number;
+    lastAt: string | null;
+    byHarness: Record<string, number>;
+    byVersion: Record<string, number>;
+  };
+  outcomes: VersionedAbilityHealthOutcomes;
+  contract: VersionedAbilityHealthContract & { unattributed: number };
+  lastActivityAt: string | null;
+}
+
 export async function listVersionedAbilities(): Promise<VersionedAbilitySummary[]> {
   const data = await getJson<VersionedAbilityCatalogResponse>("/api/abilities");
   return Array.isArray(data.abilities) ? data.abilities : [];
@@ -209,6 +472,51 @@ export async function listVersionedAbilities(): Promise<VersionedAbilitySummary[
 export async function getVersionedAbilityStats(): Promise<VersionedAbilityStats> {
   const data = await getJson<{ ok?: boolean; stats: VersionedAbilityStats }>("/api/abilities/stats");
   return data.stats;
+}
+
+export async function getVersionedAbilityHealth(
+  id: string,
+  options: { windowDays?: number; now?: string } = {},
+): Promise<VersionedAbilityHealth> {
+  const params = new URLSearchParams();
+  if (options.windowDays != null) params.set("windowDays", String(options.windowDays));
+  if (options.now) params.set("now", options.now);
+  const query = params.toString();
+  const data = await getJson<{ ok?: boolean; health: VersionedAbilityHealth }>(
+    `/api/abilities/${encodeURIComponent(id)}/health${query ? `?${query}` : ""}`,
+  );
+  return data.health;
+}
+
+export async function listVersionedAbilityGrants(): Promise<VersionedAbilityGrant[]> {
+  const data = await getJson<{ ok?: boolean; grants?: VersionedAbilityGrant[] }>("/api/abilities/grants");
+  return Array.isArray(data.grants) ? data.grants : [];
+}
+
+export async function setVersionedAbilityGrant(input: {
+  agentId?: string;
+  packId?: string;
+  permissions: string[];
+}): Promise<VersionedAbilityGrant> {
+  const data = await getJson<{ ok?: boolean; grant: VersionedAbilityGrant }>("/api/abilities/grants", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return data.grant;
+}
+
+export async function listVersionedAbilityContractEvents(
+  query: { abilityId?: string; version?: string; ok?: boolean; code?: string; mountId?: string; limit?: number } = {},
+): Promise<VersionedAbilityContractEvent[]> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && String(value).trim() !== "") params.set(key, String(value));
+  }
+  const data = await getJson<{ ok?: boolean; events?: VersionedAbilityContractEvent[] }>(
+    `/api/abilities/contract-events?${params.toString()}`,
+  );
+  return Array.isArray(data.events) ? data.events : [];
 }
 
 export async function getVersionedAbility(id: string, version?: string): Promise<VersionedAbilityDetail> {
@@ -277,16 +585,79 @@ export async function setVersionedAbilityChannel(
   channel: string,
   version: string,
   reason?: string,
+  options: { gate?: boolean; confirm?: boolean; policy?: Record<string, number | null | boolean> } = {},
 ): Promise<VersionedAbilityDetail> {
+  const payload: Record<string, unknown> = { version };
+  if (reason?.trim()) payload.reason = reason.trim();
+  if (options.gate) payload.gate = true;
+  if (options.confirm) payload.confirm = true;
+  if (options.policy) payload.policy = options.policy;
   const data = await getJson<{ ok?: boolean; ability: VersionedAbilityDetail }>(
     `/api/abilities/${encodeURIComponent(abilityId)}/channels/${encodeURIComponent(channel)}`,
     {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ version, ...(reason?.trim() ? { reason: reason.trim() } : {}) }),
+      body: JSON.stringify(payload),
     },
   );
   return data.ability;
+}
+
+export async function rollbackVersionedAbilityChannel(
+  abilityId: string,
+  channel: string,
+  options: { toVersion?: string; reason?: string } = {},
+): Promise<VersionedAbilityDetail> {
+  const payload: Record<string, unknown> = {};
+  if (options.toVersion) payload.toVersion = options.toVersion;
+  if (options.reason?.trim()) payload.reason = options.reason.trim();
+  const data = await getJson<{ ok?: boolean; ability: VersionedAbilityDetail }>(
+    `/api/abilities/${encodeURIComponent(abilityId)}/channels/${encodeURIComponent(channel)}/rollback`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.ability;
+}
+
+export async function listVersionedAbilityRollouts(abilityId: string): Promise<VersionedAbilityRollout[]> {
+  const data = await getJson<{ ok?: boolean; rollouts?: VersionedAbilityRollout[] }>(
+    `/api/abilities/${encodeURIComponent(abilityId)}/rollouts`,
+  );
+  return Array.isArray(data.rollouts) ? data.rollouts : [];
+}
+
+export async function setVersionedAbilityRollout(
+  abilityId: string,
+  channel: string,
+  version: string,
+  percentage: number,
+  baselineVersion?: string,
+): Promise<VersionedAbilityRollout> {
+  const payload: Record<string, unknown> = { version, percentage };
+  if (baselineVersion?.trim()) payload.baselineVersion = baselineVersion.trim();
+  const data = await getJson<{ ok?: boolean; rollout: VersionedAbilityRollout }>(
+    `/api/abilities/${encodeURIComponent(abilityId)}/channels/${encodeURIComponent(channel)}/rollout`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.rollout;
+}
+
+export async function clearVersionedAbilityRollout(abilityId: string, channel: string): Promise<void> {
+  await getJson<{ ok?: boolean }>(
+    `/api/abilities/${encodeURIComponent(abilityId)}/channels/${encodeURIComponent(channel)}/rollout`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clear: true }),
+    },
+  );
 }
 
 export async function setVersionLifecycle(
