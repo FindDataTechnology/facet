@@ -304,6 +304,56 @@
   .d-raw summary { cursor: pointer; font-size: 12px; font-weight: 650; color: #475569; }
   .d-raw pre { margin: 7px 0 0; background: #0f172a; color: #cbd5e1; padding: 10px; border-radius: 9px; font-family: var(--mono); font-size: 10.5px; line-height: 1.55; overflow: auto; max-height: 340px; white-space: pre-wrap; word-break: break-all; }
   .empty-state { padding: 46px 20px; text-align: center; color: var(--muted); }
+  .exp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .exp-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: #fbfcfe; min-width: 0; }
+  .exp-card.breach { border-color: #fca5a5; background: #fef2f2; }
+  .exp-verdict { border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+  .exp-verdict.bad { border-color: #fde68a; background: #fffbeb; }
+  #experimentPanel[hidden] { display: none; }
+  .exp-form-box { margin-top: 10px; }
+  .exp-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin-top: 8px; }
+  .exp-form label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
+  .exp-form input[type="text"], .exp-form input[type="number"], .exp-form input:not([type]) { border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 8px; font-size: 12px; color: #1e293b; background: #fff; }
+  .exp-form .exp-check { flex-direction: row; align-items: center; gap: 6px; grid-column: 1 / -1; color: #334155; }
+  .exp-form-actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .exp-form-actions button, .exp-actions button { border: 1px solid #c7d2fe; background: #eef2ff; color: #3730a3; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; }
+  .exp-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; }
+  .exp-actions button[data-exp-action="apply"] { border-color: #86efac; background: #f0fdf4; color: #166534; }
+  .exp-actions button:disabled, .exp-form-actions button:disabled { opacity: .5; cursor: default; }
+  .exp-notice { margin-top: 8px; font-size: 11.5px; color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 6px 9px; }
+  .cmp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .cmp-table th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
+  .cmp-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .cmp-table td.num, .cmp-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cmp-mode { font-weight: 700; }
+  .cmp-mode-id { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+  .cmp-bar { height: 5px; border-radius: 999px; background: #e2e8f0; overflow: hidden; margin-top: 4px; min-width: 74px; }
+  .cmp-bar > i { display: block; height: 100%; border-radius: 999px; background: #10b981; }
+  .cmp-bar.warn > i { background: #f59e0b; }
+  .cmp-bar.bad > i { background: #ef4444; }
+  .cmp-stages { margin-top: 8px; }
+  .cmp-stages .cmp-table { margin-top: 6px; }
+  .cmp-scroll { overflow-x: auto; }
+  .mode-rec-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .mode-rec-bar input { flex: 1 1 320px; min-width: 220px; border: 1px solid var(--border-strong); border-radius: 9px; padding: 8px 10px; font-size: 12.5px; }
+  .mode-rec-bar select { border: 1px solid var(--border-strong); border-radius: 9px; background: #fff; padding: 8px 10px; font-size: 12.5px; }
+  .mode-rec-bar button, .mode-card button { border: 1px solid #c7d2fe; background: #eef2ff; color: #3730a3; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; }
+  .mode-rec-bar button:disabled, .mode-card button:disabled { opacity: .55; cursor: default; }
+  .mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(275px, 1fr)); gap: 10px; }
+  .mode-card { border: 1px solid var(--border); border-radius: 11px; padding: 11px 12px; background: #fbfcfe; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+  .mode-card.active { border-color: #818cf8; background: #eef2ff; box-shadow: 0 0 0 2px rgba(129,140,248,.12); }
+  .mode-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .mode-card-name { font-weight: 700; font-size: 13.5px; }
+  .mode-card-id { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+  .mode-chain { display: flex; flex-wrap: wrap; gap: 4px; }
+  .mode-chain span { font-size: 10.5px; padding: 2px 6px; border-radius: 5px; background: #f1f5f9; color: #475569; }
+  .mode-meta { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+  .mode-rec-result { border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  .mode-rec-result[hidden] { display: none; }
+  .mode-rec-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px dashed #bfdbfe; font-size: 12px; }
+  .mode-rec-row:first-child { border-top: 0; }
+  .mode-rec-row strong { font-size: 12.5px; }
+  .mode-rec-row button { border: 1px solid #93c5fd; background: #dbeafe; color: #1d4ed8; border-radius: 8px; padding: 4px 8px; font-size: 11.5px; white-space: nowrap; }
   .empty-state strong { display: block; color: #334155; font-size: 15px; margin-bottom: 5px; }
   @media (max-width: 1180px) {
     .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -365,6 +415,52 @@
       <div class="progress-legend" id="progressLegend"></div>
     </div>
     <div class="kpis" id="kpis"></div>
+  </section>
+
+  <section class="panel" id="modePanel">
+    <div class="panel-head">
+      <div>
+        <h2>开发模式选择</h2>
+        <p>8 个内置模式共享同一套 Sprint 内核；把选择权交给 AI/客户——按目标推荐或直接切换 active 模式（仅本地，下一次规划生效，当前批次模式快照不变）</p>
+      </div>
+      <div id="modeActiveBadge"></div>
+    </div>
+    <div class="panel-pad">
+      <div class="mode-rec-bar">
+        <input id="modeGoalInput" type="search" placeholder="描述目标/场景，例如：先做领域建模和限界上下文，再补行为验收" autocomplete="off" />
+        <select id="modeStrategySelect" title="推荐策略">
+          <option value="balanced">balanced 综合</option>
+          <option value="reliability">reliability 可靠</option>
+          <option value="speed">speed 速度</option>
+        </select>
+        <button id="modeRecommendBtn" type="button">推荐模式</button>
+      </div>
+      <div id="modeRecResult" class="mode-rec-result" hidden></div>
+      <div id="modeCatalog" class="mode-grid"><div class="muted" style="font-size:12px">正在加载开发模式目录…</div></div>
+      <div id="modeNotice" class="muted" style="font-size:11.5px;margin-top:8px"></div>
+    </div>
+  </section>
+
+  <section class="panel" id="experimentPanel">
+    <div class="panel-head">
+      <div>
+        <h2>模式对照实验</h2>
+        <p>当前/最近一次跨 Sprint 模式实验：可直接发起实验、停止并保存结论，或按 verdict 显式应用为 active 模式（仅本地同源写面）；分配记录、样本进度、护栏与 verdict 与 /api/tide/sprint 的 modeExperiments 同源</p>
+      </div>
+      <div id="experimentBadge"></div>
+    </div>
+    <div class="panel-pad" id="experimentBody"><div class="muted" style="font-size:12px">正在加载模式实验…</div></div>
+  </section>
+
+  <section class="panel" id="modeComparePanel">
+    <div class="panel-head">
+      <div>
+        <h2>模式效果对比</h2>
+        <p>按本机历史 sprint 记录聚合各开发模式的完成率、关注率、重试率、均耗、文档问题、高频失败门禁与阶段效果；与 GET /api/tide/modes/stats 同源</p>
+      </div>
+      <div id="modeCompareBadge"></div>
+    </div>
+    <div class="panel-pad" id="modeCompareBody"><div class="muted" style="font-size:12px">正在加载模式效果对比…</div></div>
   </section>
 
   <section class="panel">
@@ -493,6 +589,14 @@
     fetchSeq: 0,
     timer: null,
     refreshing: false,
+    modeCatalog: null,
+    modeRec: null,
+    modeLoading: false,
+    modeError: null,
+    experimentDraft: null,
+    experimentNotice: "",
+    experimentSig: "",
+    modeCompareSig: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -622,9 +726,180 @@
     text.textContent = "泵在线 · " + phase + " · 心跳 " + fmtAge(rt.heartbeatAgeMs) + "前";
   }
 
+  async function loadModes() {
+    state.modeLoading = true;
+    try {
+      const res = await fetch("/api/tide/modes", { credentials: "same-origin", cache: "no-store" });
+      let body = null;
+      try { body = await res.json(); } catch { body = null; }
+      if (!res.ok || !body || !body.ok) throw new Error((body && (body.detail || body.error || body.error?.message)) || ("HTTP " + res.status));
+      state.modeCatalog = body;
+      state.modeError = null;
+    } catch (err) {
+      state.modeError = err instanceof Error ? err.message : String(err);
+    } finally {
+      state.modeLoading = false;
+      renderModes();
+      renderModeCompare();
+    }
+  }
+
+  function renderModes() {
+    const activeEl = $("modeActiveBadge");
+    const catalogEl = $("modeCatalog");
+    const recEl = $("modeRecResult");
+    const noticeEl = $("modeNotice");
+    const cat = state.modeCatalog;
+    if (activeEl) {
+      if (!cat) activeEl.innerHTML = state.modeError ? '<span class="tag" style="background:#fee2e2;color:#b91c1c">目录读取失败</span>' : '<span class="muted" style="font-size:12px">加载中…</span>';
+      else {
+        const active = cat.active || "fast-sprint";
+        const activeMode = (cat.modes || []).find((m) => m.id === active);
+        activeEl.innerHTML = '<span class="scan-pill">当前 active <code>' + esc(cat.active || "fast-sprint（默认）") + '</code>' + (activeMode && activeMode.name ? ' · ' + esc(activeMode.name) : '') + '</span>' + (cat.capabilities && cat.capabilities.use === false ? ' <span class="muted" style="font-size:11px">只读</span>' : '');
+      }
+    }
+    if (catalogEl) {
+      if (state.modeError) catalogEl.innerHTML = '<div class="banner error" style="margin:0">模式目录读取失败：' + esc(state.modeError) + '</div>';
+      else if (!cat) catalogEl.innerHTML = '<div class="muted" style="font-size:12px">正在加载开发模式目录…</div>';
+      else {
+        const active = cat.active || "fast-sprint";
+        const usable = cat.capabilities && cat.capabilities.use !== false;
+        catalogEl.innerHTML = (cat.modes || []).map((m) => {
+          if (!m || m.ok === false) return '<div class="mode-card"><div class="mode-card-name">' + esc(m?.id || "未知模式") + '</div><div class="mode-meta" style="color:#b91c1c">' + esc(m?.error?.message || "模式无效") + '</div></div>';
+          const stages = (m.method && Array.isArray(m.method.stages)) ? m.method.stages : [];
+          const chain = stages.map((st) => '<span>' + esc(st.title || st.id || "") + '</span>').join("");
+          const gates = (m.method && Array.isArray(m.method.gates)) ? m.method.gates : [];
+          const docs = Array.isArray(m.documents) ? m.documents : [];
+          const reqDocs = docs.filter((d) => d && d.required !== false).length;
+          const roles = (m.method && Array.isArray(m.method.roles)) ? m.method.roles.length : 0;
+          const ab = m.abilityBinding || {};
+          const miss = (ab.missingPacks || []).length + (ab.missingSkills || []).length;
+          const isActive = active === m.id;
+          return '<div class="mode-card' + (isActive ? " active" : "") + '">'
+            + '<div class="mode-card-head"><div><div class="mode-card-name">' + esc(m.name || m.id) + (isActive ? ' <span class="tag" style="background:#d1fae5;color:#047857">当前</span>' : '') + '</div><div class="mode-card-id">' + esc(m.id) + ' · v' + esc(m.version || "?") + '</div></div><button type="button" data-mode-use="' + esc(m.id) + '"' + (!usable || isActive ? ' disabled' : '') + '>' + (isActive ? '已激活' : '切换') + '</button></div>'
+            + '<div class="mode-chain">' + chain + '</div>'
+            + '<div class="mode-meta">' + esc(m.description || "") + '</div>'
+            + '<div class="mode-meta">阶段 ' + stages.length + ' · 门禁 ' + gates.length + ' · 文档 ' + docs.length + '（必选 ' + reqDocs + '）· 角色 ' + roles + (miss ? ' · <span style="color:#b91c1c">能力缺失 ' + miss + '</span>' : '') + '</div>'
+            + '</div>';
+        }).join("");
+      }
+    }
+    if (recEl) {
+      if (!state.modeRec) recEl.hidden = true;
+      else {
+        recEl.hidden = false;
+        const rec = state.modeRec;
+        const rows = (rec.candidates || []).slice(0, 5).map((c, i) => '<div class="mode-rec-row"><div><strong>' + (i + 1) + '. ' + esc(c.name || c.id) + '</strong> <span class="mono muted">' + esc(c.id) + '</span> · 分数 ' + esc(c.score) + '<div class="muted">' + esc(c.reason || "") + '</div></div>'
+          + '<button type="button" data-mode-use="' + esc(c.id) + '"' + (cat && cat.capabilities && cat.capabilities.use === false ? ' disabled' : '') + '>采用</button></div>').join("");
+        recEl.innerHTML = '<div style="font-size:12px;font-weight:700;color:#1d4ed8;margin-bottom:4px">推荐结果' + (rec.recommended ? '：' + esc(rec.recommended.name || rec.recommended.id) + ' <span class="mono">' + esc(rec.recommended.id) + '</span>' : '') + ' <span class="muted" style="font-weight:400">· 策略 ' + esc(rec.strategy || "balanced") + ' · 目标「' + esc(rec.goal || "") + '」</span></div>' + (rows || '<div class="muted" style="font-size:12px">暂无候选</div>');
+      }
+    }
+    if (noticeEl) {
+      if (state.modeNotice) noticeEl.textContent = state.modeNotice;
+      else if (cat) noticeEl.textContent = "仓库：" + (cat.repoRoot || "—") + " · 模式目录 " + (cat.count || 0) + " 个 · 切换只影响下一次规划；已开始 sprint 的 modeSnapshot 固定。";
+      else noticeEl.textContent = "";
+    }
+  }
+
+  async function useMode(id) {
+    const cat = state.modeCatalog;
+    if (cat && cat.capabilities && cat.capabilities.use === false) { window.alert("当前为只读模式，不能切换开发模式"); return; }
+    state.modeNotice = "正在切换为 " + id + " …";
+    renderModes();
+    try {
+      const res = await fetch("/api/tide/modes/use", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      let body = null;
+      try { body = await res.json(); } catch { body = null; }
+      if (!res.ok || !body || !body.ok) throw new Error((body && (body.detail || body.error)) || ("HTTP " + res.status));
+      state.modeNotice = "已切换 active 模式为 " + (body.active || id) + "（下一次规划生效；当前批次模式快照不变）";
+      await Promise.all([loadModes(), load()]);
+    } catch (err) {
+      state.modeNotice = "";
+      window.alert("切换开发模式失败：" + (err instanceof Error ? err.message : String(err)));
+      renderModes();
+    }
+  }
+
+  function renderModeCompare() {
+    const body = $("modeCompareBody");
+    const badge = $("modeCompareBadge");
+    if (!body || !badge) return;
+    const stats = state.payload?.modeStats;
+    const modesObj = stats && stats.modes && typeof stats.modes === "object" ? stats.modes : {};
+    const entries = Object.entries(modesObj).map(([id, st]) => ({ id, ...st }));
+    const names = {};
+    for (const m of (state.modeCatalog?.modes || [])) names[m.id] = m.name || m.id;
+    const sig = JSON.stringify({ names, total: stats?.totalSprints ?? 0, entries });
+    if (state.modeCompareSig === sig && body.dataset.rendered === "1") return;
+    state.modeCompareSig = sig;
+    if (!entries.length) {
+      badge.innerHTML = '<span class="status-badge st-unknown">暂无历史</span>';
+      body.innerHTML = '<div class="muted" style="font-size:12px">历史 sprint 中还没有模式记录；运行一次带 mode 的 sprint 后这里会出现模式对比。</div>';
+      body.dataset.rendered = "1";
+      return;
+    }
+    entries.sort((a, b) => (Number(b.packets) || 0) - (Number(a.packets) || 0) || a.id.localeCompare(b.id));
+    badge.innerHTML = '<span class="scan-pill">历史 ' + esc(stats?.totalSprints ?? 0) + ' sprint · ' + entries.length + ' 模式</span>';
+    const pct = (n) => (n == null || !Number.isFinite(Number(n)) ? "—" : Math.round(Number(n) * 100) + "%");
+    const bar = (n, cls) => {
+      if (n == null || !Number.isFinite(Number(n))) return "";
+      const p = Math.max(0, Math.min(100, Math.round(Number(n) * 100)));
+      return '<div class="cmp-bar ' + (cls || "") + '"><i style="width:' + p + '%"></i></div>';
+    };
+    const rows = entries.map((e) => {
+      const gates = Array.isArray(e.topGateFailures) && e.topGateFailures.length
+        ? e.topGateFailures.slice(0, 3).map((g) => g.id + "×" + g.count).join("、")
+        : "—";
+      const a2a = e.a2a && e.a2a.attempts
+        ? (e.a2a.delivered + "/" + (e.a2a.delivered + e.a2a.failed)) + (e.a2a.skipped ? "（跳过 " + e.a2a.skipped + "）" : "")
+        : "—";
+      const attCls = Number(e.attentionRate) >= 0.4 ? "bad" : (Number(e.attentionRate) >= 0.2 ? "warn" : "");
+      return '<tr>'
+        + '<td><div class="cmp-mode">' + esc(names[e.id] || e.id) + '</div><div class="cmp-mode-id">' + esc(e.id) + '</div></td>'
+        + '<td class="num">' + esc((e.sprints ?? 0) + ' / ' + (e.packets ?? 0)) + '</td>'
+        + '<td class="num"><div>' + esc(pct(e.completionRate)) + ' <span class="muted">(' + esc((e.completed ?? 0) + '/' + (e.finished ?? 0)) + ')</span></div>' + bar(e.completionRate) + '</td>'
+        + '<td class="num"><div>' + esc(pct(e.attentionRate)) + '</div>' + bar(e.attentionRate, attCls) + '</td>'
+        + '<td class="num">' + esc(pct(e.retryRate)) + '</td>'
+        + '<td class="num">' + esc(e.avgDurationSec != null ? Math.round(e.avgDurationSec) + "s" : "—") + '</td>'
+        + '<td class="num">' + esc(e.documentIssues ?? 0) + '</td>'
+        + '<td style="font-family:var(--mono);font-size:10.5px">' + esc(gates) + '</td>'
+        + '<td class="num">' + esc(a2a) + '</td>'
+        + '</tr>';
+    }).join("");
+    const stageBlocks = entries.filter((e) => e.stages && Object.keys(e.stages).length).map((e) => {
+      const stages = Object.values(e.stages);
+      const srows = stages.map((st) => {
+        const top = Array.isArray(st.topGateBlocking) && st.topGateBlocking.length
+          ? st.topGateBlocking.slice(0, 2).map((g) => g.id + "×" + g.count).join("、")
+          : "—";
+        return '<tr><td>' + esc(st.title || st.id) + ' <span class="mono muted">' + esc(st.id) + '</span>' + (st.method ? ' <span class="tag">' + esc(st.method) + '</span>' : '') + '</td>'
+          + '<td class="num">' + esc(st.attempts ?? 0) + '</td>'
+          + '<td class="num">' + esc(st.passed ?? 0) + '</td>'
+          + '<td class="num">' + esc(st.blocked ?? 0) + '</td>'
+          + '<td class="num">' + esc(st.failed ?? 0) + '</td>'
+          + '<td class="num">' + esc(pct(st.passRate)) + '</td>'
+          + '<td class="num">' + esc(pct(st.blockRate)) + '</td>'
+          + '<td class="num">' + esc(st.avgDurationSec != null ? Math.round(st.avgDurationSec) + "s" : "—") + '</td>'
+          + '<td style="font-family:var(--mono);font-size:10.5px">' + esc(top) + '</td></tr>';
+      }).join("");
+      return '<details class="guide-box cmp-stages"><summary>阶段明细 · ' + esc(names[e.id] || e.id) + ' <span class="muted">（' + stages.length + ' 阶段）</span></summary>'
+        + '<div class="cmp-scroll"><table class="cmp-table"><thead><tr><th>阶段</th><th class="num">尝试</th><th class="num">通过</th><th class="num">阻断</th><th class="num">失败</th><th class="num">通过率</th><th class="num">阻断率</th><th class="num">均耗</th><th>高频阻断门禁</th></tr></thead><tbody>' + srows + '</tbody></table></div></details>';
+    }).join("");
+    body.innerHTML = '<div class="cmp-scroll"><table class="cmp-table"><thead><tr><th>开发模式</th><th class="num">sprint / 包</th><th class="num">完成率</th><th class="num">关注率</th><th class="num">重试率</th><th class="num">均耗</th><th class="num">文档问题</th><th>高频失败门禁</th><th class="num">A2A 投递</th></tr></thead><tbody>' + rows + '</tbody></table></div>' + stageBlocks;
+    body.dataset.rendered = "1";
+  }
+
   function renderAll() {
     renderError();
     renderOverview();
+    renderModes();
+    renderExperiments();
+    renderModeCompare();
     renderPipeline();
     renderBoard();
     renderRuntime();
@@ -714,6 +989,13 @@
       materials.length ? '<span title="' + esc(materials.map((m) => m.title || m.id).join("、")) + '">辅助材料 <code>' + materials.length + ' 份</code></span>' : "",
       documents.length ? '<span title="' + esc(documents.map((d) => (d.title || d.id) + (d.template ? ' · ' + d.template.id + '@' + d.template.version : '')).join("、")) + '">文档计划 <code>' + documents.length + ' 项</code></span>' : "",
       storyGroups.length ? '<span title="' + esc(storyGroups.map((g) => (g.key || "?") + " × " + (g.count || 0)).join("、")) + '">Story 分组 <code>' + storyGroups.length + ' 组</code></span>' : "",
+      (() => {
+        const missing = (Array.isArray(sel.packets) ? sel.packets : []).filter((pk) => {
+          const ab = pk.abilityBinding;
+          return ab && ((Array.isArray(ab.missingPacks) && ab.missingPacks.length) || (Array.isArray(ab.missingSkills) && ab.missingSkills.length));
+        }).length;
+        return missing ? '<span style="color:#b91c1c" title="存在能力装配缺失的包">能力缺失 <code>' + missing + ' 包</code></span>' : "";
+      })(),
       '<span>' + esc(health) + '</span>'
     ].join("");
 
@@ -753,6 +1035,119 @@
       '<div class="kpi ' + (progress.attention > 0 ? "red" : "green") + '"><div class="kpi-label">需关注</div><div class="kpi-value">' + progress.attention + '</div><div class="kpi-sub">' + esc(attentionSub) + '</div></div>',
       '<div class="kpi"><div class="kpi-label">平均完成耗时</div><div class="kpi-value" style="font-size:21px">' + esc(avg) + '</div><div class="kpi-sub">已完成包从启动到结束</div></div>'
     ].join("");
+  }
+
+  function captureExperimentDraft() {
+    const form = $("experimentForm");
+    if (!form) return;
+    const fd = new FormData(form);
+    state.experimentDraft = {
+      id: fd.get("id") || "",
+      modes: fd.get("modes") || "",
+      goal: fd.get("goal") || "",
+      minSamples: fd.get("minSamples") || "3",
+      fallbackMode: fd.get("fallbackMode") || "",
+      activate: Boolean(form.querySelector('[name="activate"]')?.checked),
+    };
+  }
+
+  function experimentStartFormHtml(open) {
+    const d = state.experimentDraft || {};
+    const val = (k, fb) => (d[k] !== undefined ? d[k] : fb);
+    const checked = d.activate === undefined ? true : Boolean(d.activate);
+    return '<details class="guide-box exp-form-box"' + (open ? " open" : "") + '><summary>新建对照实验</summary>'
+      + '<form id="experimentForm" class="exp-form">'
+      + '<div class="exp-form-grid">'
+      + '<label>实验 ID<input name="id" required placeholder="exp-bdd-tdd" value="' + esc(val("id", "")) + '" /></label>'
+      + '<label>对比模式（逗号分隔，可带权重）<input name="modes" required placeholder="bdd:1,tdd:1" value="' + esc(val("modes", "bdd:1,tdd:1")) + '" /></label>'
+      + '<label>目标（可选）<input name="goal" placeholder="例如：比较行为验收与测试先行" value="' + esc(val("goal", "")) + '" /></label>'
+      + '<label>最小样本<input name="minSamples" type="number" min="1" max="100" value="' + esc(val("minSamples", "3")) + '" /></label>'
+      + '<label>回退模式（可选）<input name="fallbackMode" placeholder="fast-sprint" value="' + esc(val("fallbackMode", "")) + '" /></label>'
+      + '<label class="exp-check"><input name="activate" type="checkbox"' + (checked ? " checked" : "") + ' /> 启动后把 active 切为 auto（下一批起按实验分流；不勾选则仅登记实验）</label>'
+      + '</div><div class="exp-form-actions"><button type="submit" data-exp-submit>启动实验</button><span class="muted" style="font-size:11.5px">仅本地同源可写；模式需通过 validate</span></div></form></details>';
+  }
+
+  function renderExperiments() {
+    const panel = $("experimentPanel");
+    const body = $("experimentBody");
+    const badge = $("experimentBadge");
+    if (!panel || !body || !badge) return;
+    const payload = state.payload;
+    const m = payload?.modeExperiments;
+    const list = Array.isArray(m?.experiments) ? m.experiments : [];
+    const sel = payload?.selected;
+    const selExp = sel && sel.modeExperiment;
+    const writable = Boolean(payload?.capabilities?.modeExperiment);
+    const sig = JSON.stringify({ list, activeId: m?.activeExperimentId || "", selExp: selExp || null, writable, notice: state.experimentNotice || "" });
+    if (state.experimentSig === sig && body.dataset.rendered === "1") return;
+    state.experimentSig = sig;
+    captureExperimentDraft();
+    panel.hidden = false;
+    const noticeHtml = state.experimentNotice ? '<div class="exp-notice">' + esc(state.experimentNotice) + '</div>' : "";
+    const startForm = experimentStartFormHtml(!list.length);
+    if (!list.length) {
+      badge.innerHTML = '<span class="status-badge st-unknown">暂无实验</span>';
+      body.innerHTML = '<div class="muted" style="font-size:12px">当前没有跨 Sprint 模式对照实验。启动一个实验后，运行中的泵会在下一批把不同 sprint 按确定性权重分给各模式，并在样本达标后给出 verdict。</div>'
+        + startForm + noticeHtml + (writable ? "" : '<div class="muted" style="font-size:11.5px;margin-top:8px">当前为只读模式，不能发起/停止/应用实验；CLI: node facet/cli/facet.js mode experiment ...</div>');
+      body.dataset.rendered = "1";
+      return;
+    }
+    const active = list.find((e) => e.experimentId === m.activeExperimentId)
+      || list.find((e) => e.status === "running")
+      || list.slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))[0];
+    badge.innerHTML = '<span class="status-badge ' + (active.status === "running" ? "st-running" : "st-unknown") + '">' + (active.status === "running" ? "运行中" : "已停止") + '</span>';
+    const v = active.verdict || {};
+    const variants = Array.isArray(active.variants) ? active.variants : [];
+    const pct = (n) => (n == null ? "—" : Math.round(n * 100) + "%");
+    const variantHtml = variants.map((x) => {
+      const met = x.metrics || {};
+      const guard = x.guardrail || {};
+      const bits = [
+        "完成率 " + pct(met.completionRate) + " (" + (met.completed ?? 0) + "/" + (met.finished ?? 0) + ")",
+        "关注率 " + pct(met.attentionRate),
+        "重试率 " + pct(met.retryRate),
+        "均耗 " + (met.avgDurationSec != null ? Math.round(met.avgDurationSec) + "s" : "—"),
+      ];
+      const sample = "样本 " + (x.observedSprints ?? 0) + "/" + (x.minSamples ?? active.minSamples ?? "—") + (x.samplesRemaining ? " · 还差 " + x.samplesRemaining : "");
+      return '<div class="exp-card ' + (guard.breached ? "breach" : "") + '"><div><strong>' + esc(x.mode) + '</strong> <span class="muted">权重 ' + esc(x.weight ?? 1) + '</span>'
+        + (v.winner === x.mode ? ' <span class="tag" style="background:#d1fae5;color:#047857;border-color:#a7f3d0">建议</span>' : "")
+        + '</div><div class="muted mono" style="font-size:11px;margin:3px 0">' + esc(sample + " · 已分配 " + (x.assigned ?? 0)) + '</div>'
+        + '<div style="font-size:12px">' + esc(bits.join(" · ")) + '</div>'
+        + (guard.breached ? '<div style="font-size:11.5px;color:#b91c1c;margin-top:4px">护栏: ' + esc((guard.reasons || []).join("; ")) + '</div>' : "")
+        + '</div>';
+    }).join("");
+    const currentAssign = selExp && selExp.experimentId === active.experimentId
+      ? '<div class="muted" style="font-size:12px;margin-bottom:6px">当前批次分配：assigned=<code>' + esc(selExp.assignedVariant || selExp.variant) + '</code> · 实际=<code>' + esc(selExp.variant) + '</code>'
+        + (selExp.fallbackFrom ? ' · 回退自 <code>' + esc(selExp.fallbackFrom) + '</code>' : "")
+        + (Array.isArray(selExp.guardrailReasons) && selExp.guardrailReasons.length ? ' · 护栏: ' + esc(selExp.guardrailReasons.join("; ")) : "")
+        + '</div>'
+      : "";
+    const good = v.kind === "prefer" || v.kind === "fallback";
+    const verdictHtml = '<div class="exp-verdict ' + (good ? "" : "bad") + '"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><strong>结论：' + esc(v.kind || "—") + '</strong>'
+      + (v.decision ? '<code>' + esc(v.decision) + '</code>' : "")
+      + '<span>' + esc(v.message || "") + '</span></div>'
+      + (Array.isArray(v.rationale) && v.rationale.length ? '<ul class="d-list" style="margin-top:4px">' + v.rationale.map((r) => '<li>' + esc(r) + '</li>').join("") + '</ul>' : "")
+      + '</div>';
+    const running = active.status === "running";
+    const decision = running ? (v.decision || null) : ((active.result && active.result.decision) || v.decision || null);
+    const actionHtml = '<div class="exp-actions">'
+      + (running ? '<button type="button" data-exp-action="stop" data-exp-id="' + esc(active.experimentId) + '"' + (writable ? "" : " disabled") + '>停止并保存结论</button>' : '')
+      + '<button type="button" data-exp-action="apply" data-exp-id="' + esc(active.experimentId) + '"' + (!writable || !decision ? " disabled" : "") + '>' + (running ? '按裁决应用并停止' : '应用结论') + '</button>'
+      + '<button type="button" data-exp-action="report" data-exp-id="' + esc(active.experimentId) + '">导出报告 JSON</button>'
+      + (decision ? '<span class="muted" style="font-size:11.5px">目标模式 <code>' + esc(decision) + '</code></span>' : '<span class="muted" style="font-size:11.5px">尚无 decision，样本达标或护栏触发后才能应用</span>')
+      + (writable ? '' : '<span class="muted" style="font-size:11.5px">只读</span>')
+      + '</div>';
+    const assigns = Array.isArray(active.recentAssignments) ? active.recentAssignments : [];
+    const assignHtml = assigns.length
+      ? '<details class="guide-box" style="margin-top:8px"><summary>最近分配记录（' + assigns.length + '）</summary><ul class="d-list">' + assigns.map((a) => '<li>' + esc((a.sprintId || "—") + " → " + (a.mode || "—") + (a.assignedVariant && a.assignedVariant !== a.mode ? " (assigned " + a.assignedVariant + ")" : "") + (a.fallbackFrom ? " · 回退自 " + a.fallbackFrom : "") + (a.at ? " · " + a.at : "")) + '</li>').join("") + '</ul></details>'
+      : "";
+    body.innerHTML = '<div class="muted" style="font-size:12px;margin-bottom:8px">实验 <code>' + esc(active.experimentId) + '</code>'
+      + (active.goal ? ' · 目标：' + esc(active.goal) : "")
+      + ' · 最小样本 ' + esc(active.minSamples ?? "—")
+      + (active.guardrail?.fallbackMode ? ' · 回退模式 <code>' + esc(active.guardrail.fallbackMode) + '</code>' : "")
+      + '</div>' + currentAssign + verdictHtml + '<div class="exp-grid">' + variantHtml + '</div>' + actionHtml + assignHtml + startForm + noticeHtml
+      + '<div class="mono" style="font-size:11px;margin-top:8px">CLI: node facet/cli/facet.js mode experiment status · stop · apply ' + esc(active.experimentId) + ' --repo . · report ' + esc(active.experimentId) + ' --out experiment-report.json</div>';
+    body.dataset.rendered = "1";
   }
 
   function renderPipeline() {
@@ -859,6 +1254,9 @@
     const tags = ['<span class="tag k-' + kind + '">' + esc(kindLabel(kind)) + '</span>'];
     if (p.blueprint) tags.push('<span class="tag bp" title="' + esc(p.blueprint) + '">' + esc(p.blueprint) + '</span>');
     if (p.ownership && p.ownership.assignee) tags.push('<span class="tag owner" title="人工负责人">'+ "👤 " + esc(p.ownership.assignee) + "</span>");
+    if (p.abilityBinding && ((Array.isArray(p.abilityBinding.missingPacks) && p.abilityBinding.missingPacks.length) || (Array.isArray(p.abilityBinding.missingSkills) && p.abilityBinding.missingSkills.length))) {
+      tags.push('<span class="tag" style="background:#fee2e2;color:#b91c1c;border-color:#fecaca" title="能力装配缺失">能力缺失</span>');
+    }
     const stageProg = Array.isArray(p.stageProgress) ? p.stageProgress : [];
     const gateProg = p.gateProgress || null;
     const docProg = p.documentProgress || null;
@@ -1189,6 +1587,18 @@
 
     const sections = [];
     sections.push('<div class="d-section"><h3>基础信息</h3><div class="d-kv">' + extraRows.join("") + '</div></div>');
+    if (p.abilityBinding) {
+      const missPacks = Array.isArray(p.abilityBinding.missingPacks) ? p.abilityBinding.missingPacks : [];
+      const missSkills = Array.isArray(p.abilityBinding.missingSkills) ? p.abilityBinding.missingSkills : [];
+      if (missPacks.length || missSkills.length) {
+        const missBits = [
+          missPacks.length ? "缺失 packs：" + missPacks.join("、") : "",
+          missSkills.length ? "缺失 skills：" + missSkills.join("、") : "",
+          "执行会话不得伪造缺失能力；请先安装对应 Facet pack/skill 或调整模式声明。",
+        ].filter(Boolean);
+        sections.push('<div class="d-section"><h3>能力装配缺失</h3><div class="d-box err">' + esc(missBits.join(" · ")) + '</div></div>');
+      }
+    }
     const stageStatsForMode = selectedMode && state.payload?.modeStats?.modes?.[selectedMode]?.stages ? state.payload.modeStats.modes[selectedMode].stages : null;
     const stageStatsEntries = stageStatsForMode ? Object.values(stageStatsForMode) : [];
     if (stageStatsEntries.length) {
@@ -1264,6 +1674,47 @@
       }).join("");
       sections.push('<div class="d-section"><h3>阶段进度（' + stageProg.filter((s) => s.status === "done").length + '/' + stageProg.length + '）</h3><ul class="d-list">' + stageRows + '</ul></div>');
     }
+    const overrideStages = Array.isArray(method.stages) ? method.stages : [];
+    if (overrideStages.length) {
+      const canStageOverride = Boolean(state.payload?.capabilities?.stageOverride);
+      const stageFrozen = p.status === "integrated" || p.status === "landed";
+      const overrides = p.stageOverrides && typeof p.stageOverrides === "object" ? p.stageOverrides : {};
+      const defaultStageId = Object.keys(overrides).find((sid) => overrideStages.some((st) => st.id === sid)) || overrideStages[0].id;
+      const defaultOv = overrides[defaultStageId] || {};
+      const stageOpts = overrideStages.map((st) => '<option value="' + esc(st.id) + '"' + (st.id === defaultStageId ? " selected" : "") + '>' + esc((st.title || st.id) + " (" + st.id + ")") + '</option>').join("");
+      const roleOpts = '<option value="">保持原角色</option>' + (Array.isArray(method.roles) ? method.roles : []).map((r) => '<option value="' + esc(r.id) + '"' + (defaultOv.role === r.id ? " selected" : "") + '>' + esc((r.title || r.id) + " (" + r.id + ")") + '</option>').join("");
+      let overrideControls = "";
+      if (canStageOverride && !stageFrozen) {
+        overrideControls = '<div data-stage-override data-packet="' + esc(p.id) + '" style="margin-top:6px;display:flex;flex-direction:column;gap:5px">'
+          + '<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center"><select data-ov-stage style="padding:3px 6px;border:1px solid #cbd5e1;border-radius:4px">' + stageOpts + '</select>'
+          + '<input type="text" data-ov-method value="' + esc(defaultOv.method || "") + '" maxlength="64" placeholder="阶段方法（如 TDD 验证驱动）" style="font-size:11.5px;padding:3px 6px;border:1px solid #d0d7de;border-radius:4px;min-width:170px;flex:1" /></div>'
+          + '<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center"><select data-ov-role style="padding:3px 6px;border:1px solid #cbd5e1;border-radius:4px">' + roleOpts + '</select>'
+          + '<input type="text" data-ov-practices value="' + esc(Array.isArray(defaultOv.practices) ? defaultOv.practices.join(";") : "") + '" placeholder="实践要点（分号分隔）" style="font-size:11.5px;padding:3px 6px;border:1px solid #d0d7de;border-radius:4px;min-width:170px;flex:1" /></div>'
+          + '<input type="text" data-ov-exit value="' + esc(Array.isArray(defaultOv.exitCriteria) ? defaultOv.exitCriteria.join(";") : "") + '" placeholder="退出标准（分号分隔）" style="font-size:11.5px;padding:3px 6px;border:1px solid #d0d7de;border-radius:4px" />'
+          + '<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center"><input type="text" data-ov-note value="' + esc(defaultOv.note || "") + '" maxlength="500" placeholder="备注 / 切换理由" style="font-size:11.5px;padding:3px 6px;border:1px solid #d0d7de;border-radius:4px;min-width:170px;flex:1" />'
+          + '<input type="text" data-ov-by value="' + esc(defaultOv.by || "") + '" maxlength="80" placeholder="操作者（可选）" style="font-size:11.5px;padding:3px 6px;border:1px solid #d0d7de;border-radius:4px;width:120px" /></div>'
+          + '<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" data-ov-save style="font-size:11.5px;padding:3px 9px;border:1px solid #2563eb;border-radius:4px;background:#fff;color:#1d4ed8">保存覆盖</button>'
+          + '<button type="button" data-ov-clear style="font-size:11.5px;padding:3px 9px;border:1px solid #d0a24a;border-radius:4px;background:#fff;color:#8a5a00">清除该阶段覆盖</button></div>'
+          + '</div>';
+      } else if (stageFrozen) {
+        overrideControls = '<div class="muted" style="font-size:11px;margin-top:4px">包已结束（' + esc(p.status) + '），阶段覆盖已冻结</div>';
+      } else {
+        const sidForOverride = state.payload?.selected?.sprintId || "<sprintId>";
+        overrideControls = '<div class="mono" style="font-size:11px;margin-top:4px">阶段覆盖 CLI：node facet/cli/facet.js sprint stage-override --id ' + esc(sidForOverride) + ' --packet ' + esc(p.id) + ' --stage &lt;stageId&gt; [--method "..."] [--role roleId] [--practices &quot;a;b&quot;] [--note &quot;...&quot;] [--clear]</div>';
+      }
+      const ovLog = Array.isArray(p.stageOverrideLog) ? p.stageOverrideLog : [];
+      const ovLogHtml = ovLog.length
+        ? '<ul class="d-list" style="margin-top:6px">' + ovLog.slice().reverse().map((entry) => {
+          const at = entry?.at ? fmtFullTime(Date.parse(entry.at)) : "—";
+          const detail = entry?.action === "clear"
+            ? (entry.previous ? "previous=" + JSON.stringify(entry.previous) : "清除")
+            : [entry.method ? "method=" + entry.method : "", entry.role ? "role=" + entry.role : "", Array.isArray(entry.practices) && entry.practices.length ? "practices=" + entry.practices.join(";") : "", entry.note ? "note=" + entry.note : ""].filter(Boolean).join(" · ");
+          return '<li>' + esc((entry?.action || "override") + " · " + (entry?.stageId || "—") + " · by " + (entry?.by || "—") + " · " + at + (detail ? " — " + detail : "")) + '</li>';
+        }).join("") + '</ul>'
+        : "";
+      sections.push('<div class="d-section"><h3>阶段覆盖（Stage override）</h3>' + overrideControls + ovLogHtml + '</div>');
+    }
+
     const reopenHistory = (Array.isArray(p.stageHistory) ? p.stageHistory : []).filter((h) => h && h.stageId);
     if (reopenHistory.length) {
       const historyRows = reopenHistory.slice().reverse().map((h) => {
@@ -1359,7 +1810,128 @@
   }
 
   function bindEvents() {
-    $("refreshBtn").addEventListener("click", () => load());
+    $("refreshBtn").addEventListener("click", () => { load(); loadModes(); });
+    $("experimentBody").addEventListener("input", captureExperimentDraft);
+    $("experimentBody").addEventListener("change", captureExperimentDraft);
+    $("experimentBody").addEventListener("submit", async (e) => {
+      const form = e.target.closest("#experimentForm");
+      if (!form) return;
+      e.preventDefault();
+      captureExperimentDraft();
+      const fd = new FormData(form);
+      const body = {
+        id: String(fd.get("id") || "").trim(),
+        modes: String(fd.get("modes") || "").trim(),
+        goal: String(fd.get("goal") || ""),
+        minSamples: Number(fd.get("minSamples") || 3),
+        fallbackMode: String(fd.get("fallbackMode") || "").trim(),
+        activate: Boolean(form.querySelector('[name="activate"]')?.checked),
+      };
+      if (!body.id || !body.modes) { window.alert("请填写实验 ID 和对比模式"); return; }
+      const submit = form.querySelector("[data-exp-submit]");
+      const original = submit ? submit.textContent : "";
+      if (submit) { submit.disabled = true; submit.textContent = "启动中…"; }
+      try {
+        const res = await fetch("/api/tide/modes/experiments/start", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        let resBody = null;
+        try { resBody = await res.json(); } catch { resBody = null; }
+        if (!res.ok || !resBody || !resBody.ok) throw new Error((resBody && (resBody.detail || resBody.error)) || ("HTTP " + res.status));
+        state.experimentDraft = null;
+        state.experimentNotice = "已启动实验 " + (resBody.experimentId || body.id) + (resBody.activated ? "，active 已切为 auto（下一批起分流）" : "（未启用 auto，仅登记实验）");
+        await load();
+      } catch (err) {
+        window.alert("启动实验失败：" + (err instanceof Error ? err.message : String(err)));
+        if (submit) { submit.disabled = false; submit.textContent = original; }
+      }
+    });
+    $("experimentBody").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-exp-action]");
+      if (!btn || btn.disabled) return;
+      const action = btn.dataset.expAction;
+      const id = btn.dataset.expId || "";
+      if (action === "report") {
+        const original = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "导出中…";
+        try {
+          const res = await fetch("/api/tide/modes/experiments/report?id=" + encodeURIComponent(id) + "&download=1", { credentials: "same-origin", cache: "no-store" });
+          if (!res.ok) {
+            let resBody = null;
+            try { resBody = await res.json(); } catch { resBody = null; }
+            throw new Error((resBody && (resBody.detail || resBody.error)) || ("HTTP " + res.status));
+          }
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "tide-mode-experiment-report-" + String(id || "latest").replace(/[^a-zA-Z0-9._-]/g, "_") + ".json";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          state.experimentNotice = "已导出实验报告 " + (id || "latest");
+          renderExperiments();
+        } catch (err) {
+          window.alert("导出实验报告失败：" + (err instanceof Error ? err.message : String(err)));
+          btn.disabled = false;
+          btn.textContent = original;
+        }
+        return;
+      }
+      if (action === "stop" && !window.confirm("停止实验并保存当前结论？")) return;
+      if (action === "apply" && !window.confirm("按当前裁决应用为 active 模式？运行中的实验会先停止。")) return;
+      const original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "处理中…";
+      try {
+        const res = await fetch("/api/tide/modes/experiments/" + action, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        let resBody = null;
+        try { resBody = await res.json(); } catch { resBody = null; }
+        if (!res.ok || !resBody || !resBody.ok) throw new Error((resBody && (resBody.detail || resBody.error)) || ("HTTP " + res.status));
+        if (action === "apply") state.experimentNotice = "已按裁决应用为 active 模式：" + (resBody.decision || resBody.active) + (resBody.stopped ? "（实验已停止）" : "");
+        else state.experimentNotice = "实验 " + (resBody.experimentId || id) + " 已停止，结论已保存" + (resBody.applied ? "，并已应用为 " + resBody.applied.mode : "");
+        await load();
+      } catch (err) {
+        window.alert((action === "apply" ? "应用实验失败：" : "停止实验失败：") + (err instanceof Error ? err.message : String(err)));
+        btn.disabled = false;
+        btn.textContent = original;
+      }
+    });
+    $("modeRecommendBtn").addEventListener("click", async () => {
+      const goal = ($("modeGoalInput") && $("modeGoalInput").value) ? $("modeGoalInput").value.trim() : "";
+      const strategy = ($("modeStrategySelect") && $("modeStrategySelect").value) ? $("modeStrategySelect").value : "balanced";
+      const btn = $("modeRecommendBtn");
+      const original = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = "推荐中…"; }
+      try {
+        const qs = new URLSearchParams({ goal, strategy });
+        const res = await fetch("/api/tide/modes/recommend?" + qs.toString(), { credentials: "same-origin", cache: "no-store" });
+        let body = null;
+        try { body = await res.json(); } catch { body = null; }
+        if (!res.ok || !body || !body.ok) throw new Error((body && (body.detail || body.error)) || ("HTTP " + res.status));
+        state.modeRec = body;
+        renderModes();
+      } catch (err) {
+        window.alert("模式推荐失败：" + (err instanceof Error ? err.message : String(err)));
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = original; }
+      }
+    });
+    $("modePanel").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-mode-use]");
+      if (!btn || btn.disabled) return;
+      useMode(btn.dataset.modeUse);
+    });
     $("autoRefresh").addEventListener("change", (e) => {
       state.autoRefresh = !!e.target.checked;
       scheduleTimer();
@@ -1396,7 +1968,77 @@
       const card = e.target.closest("[data-packet-id]");
       if (card) { e.preventDefault(); openDrawer(card.dataset.packetId); }
     });
+    $("drawerBody").addEventListener("change", (e) => {
+      const stageSel = e.target.closest("[data-ov-stage]");
+      if (!stageSel) return;
+      const wrap = stageSel.closest("[data-stage-override]");
+      if (!wrap) return;
+      const pkt = findPacket(wrap.dataset.packet);
+      const ov = (pkt && pkt.stageOverrides && pkt.stageOverrides[stageSel.value]) || {};
+      const setVal = (sel, val) => { const el = wrap.querySelector(sel); if (el) el.value = val || ""; };
+      setVal("[data-ov-method]", ov.method);
+      setVal("[data-ov-role]", ov.role);
+      setVal("[data-ov-practices]", Array.isArray(ov.practices) ? ov.practices.join(";") : "");
+      setVal("[data-ov-exit]", Array.isArray(ov.exitCriteria) ? ov.exitCriteria.join(";") : "");
+      setVal("[data-ov-note]", ov.note);
+      setVal("[data-ov-by]", ov.by);
+    });
     $("drawerBody").addEventListener("click", async (e) => {
+      const ovSave = e.target.closest("[data-ov-save], [data-ov-clear]");
+      if (ovSave) {
+        const wrap = ovSave.closest("[data-stage-override]");
+        const packetId = wrap && wrap.dataset.packet;
+        const sprintId = state.payload?.selected?.sprintId;
+        if (!packetId || !sprintId) return;
+        const stageEl = wrap.querySelector("[data-ov-stage]");
+        const stage = stageEl ? stageEl.value : "";
+        if (!stage) { window.alert("请选择阶段"); return; }
+        const isClear = ovSave.hasAttribute("data-ov-clear");
+        if (isClear && !window.confirm("确认清除该阶段的覆盖？")) return;
+        const val = (sel) => { const el = wrap.querySelector(sel); return el ? el.value.trim() : ""; };
+        const splitList = (raw) => raw.split(/[;\n]+/).map((x) => x.trim()).filter(Boolean);
+        const payload = { sprintId, packetId, stage, clear: isClear };
+        if (!isClear) {
+          const methodVal = val("[data-ov-method]");
+          const roleVal = val("[data-ov-role]");
+          const practices = splitList(val("[data-ov-practices]"));
+          const exitCriteria = splitList(val("[data-ov-exit]"));
+          const note = val("[data-ov-note]");
+          const by = val("[data-ov-by]");
+          if (methodVal) payload.method = methodVal;
+          if (roleVal) payload.role = roleVal;
+          if (practices.length) payload.practices = practices;
+          if (exitCriteria.length) payload.exitCriteria = exitCriteria;
+          if (note) payload.note = note;
+          if (by) payload.by = by;
+          if (!payload.method && !payload.role && !payload.practices && !payload.exitCriteria && !payload.note) {
+            window.alert("至少填写一项覆盖内容（method/role/practices/exitCriteria/note）");
+            return;
+          }
+        }
+        const originalText = ovSave.textContent;
+        ovSave.disabled = true;
+        ovSave.textContent = "提交中…";
+        try {
+          const res = await fetch("/api/tide/sprint/stage-override", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          let body = null;
+          try { body = await res.json(); } catch { body = null; }
+          if (!res.ok || !body || !body.ok) {
+            throw new Error((body && (body.detail || body.error)) || ("HTTP " + res.status));
+          }
+          await load();
+        } catch (err) {
+          window.alert("阶段覆盖失败：" + (err instanceof Error ? err.message : String(err)));
+          ovSave.disabled = false;
+          ovSave.textContent = originalText;
+        }
+        return;
+      }
       const notifyBtn = e.target.closest("[data-notify-btn]");
       if (notifyBtn) {
         const wrap = notifyBtn.closest("[data-a2a-notify]");
@@ -1520,6 +2162,7 @@
 
   bindEvents();
   load();
+  loadModes();
   scheduleTimer();
 })();
 </script>
