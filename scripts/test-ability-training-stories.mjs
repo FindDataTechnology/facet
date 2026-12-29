@@ -7,6 +7,9 @@
 //   · us-ability-training-agentic-projection（acc-ability-training-agentic-1/2）
 //   · us-ability-training-package-integrity（acc-ability-training-package-integrity-1）
 //   · us-ability-training-loop（acc-ability-training-loop-1/2/3）
+//   · us-ability-training-adapter-provenance（acc-ability-training-adapter-provenance-1/2）
+//   · us-ability-training-heldout-eval（acc-ability-training-heldout-eval-1/2）
+//   · us-ability-training-adapter-consumption（acc-ability-training-adapter-consumption-1/2）
 //
 // 证据路径（只读，不写库、不改上游仓、不写 obs-training-exports 根目录）：
 //   · 已落盘训练导出/包：../obs-training-exports/2026-12-29-ability-v18|v19|v19-prompt|v19-package|v24-ready|v24-ready-package；
@@ -18,14 +21,18 @@
 // 退出码：0=pass｜1=fail（具名）｜2=用法错误或依赖不可达（fail-closed）。
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -259,6 +266,10 @@ function canonicalJson(value) {
   return value;
 }
 
+function sha256Hex(data) {
+  return createHash("sha256").update(data).digest("hex");
+}
+
 function loopTrainer(tmp) {
   const file = path.join(tmp, "trainer_fixture.py");
   writeFileSync(
@@ -276,6 +287,17 @@ function loopTrainer(tmp) {
       "canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'))",
       'adapter.joinpath("adapter.json").write_text(canonical + "\\n", encoding="utf-8")',
       'adapter.joinpath("weights.bin").write_bytes(hashlib.sha256(canonical.encode()).digest() * 4)',
+      "cfg = job.get('config') or {}",
+      "adapter_manifest = {",
+      '    "schema": "bench-observation-adapter-manifest.v1",',
+      '    "base_model": cfg.get("base_model", "Qwen/Qwen3-8B"),',
+      '    "base_model_revision": cfg.get("base_model_revision", "rev-probe-2026-12-29"),',
+      '    "adapter_format": cfg.get("adapter_format", "peft-lora"),',
+      '    "tokenizer": cfg.get("tokenizer"),',
+      '    "tokenizer_revision": cfg.get("tokenizer_revision"),',
+      '    "peft_config": None,',
+      "}",
+      'adapter.joinpath("adapter_manifest.json").write_text(json.dumps(adapter_manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\\n", encoding="utf-8")',
       "",
     ].join("\n"),
     "utf8",
@@ -289,6 +311,8 @@ function setupLoop(tmp, seed = 42, suffix = String(seed)) {
     configPath,
     JSON.stringify({
       base_model: "Qwen/Qwen3-8B",
+      base_model_revision: "rev-probe-2026-12-29",
+      adapter_format: "peft-lora",
       seed,
       hyperparameters: { epochs: 1, lr: 0.0001 },
     }) + "\n",
@@ -343,6 +367,122 @@ function applyLoopGate(tmp, registry, runDir, reportPath, gatePath, name, expect
     `apply-eval-gate ${name}`,
   );
   return { out, payload: JSON.parse(result.stdout), gate: readJson(out) };
+}
+
+function writeProvenanceTrainer(tmp, name, mutation = {}) {
+  const file = path.join(tmp, `trainer_provenance_${name}.py`);
+  const mutationFile = path.join(tmp, `trainer_provenance_${name}.json`);
+  writeFileSync(mutationFile, `${JSON.stringify(mutation)}\n`);
+  writeFileSync(
+    file,
+    [
+      "import json, os, pathlib, sys",
+      'job = json.loads(pathlib.Path(os.environ["BENCH_OBS_JOB_FILE"]).read_text())',
+      'adapter = pathlib.Path(os.environ["BENCH_OBS_ADAPTER_DIR"])',
+      "cfg = job.get('config') or {}",
+      "mutation = json.loads(pathlib.Path(sys.argv[1]).read_text()) if len(sys.argv) > 1 else {}",
+      "mode = mutation.get('mode', 'ok')",
+      'adapter.joinpath("weights.bin").write_bytes(b"weights:" + str(job["seed"]).encode())',
+      "if mode == 'missing':",
+      "    sys.exit(0)",
+      "if mode == 'invalid_json':",
+      '    adapter.joinpath("adapter_manifest.json").write_text("{not-json", encoding="utf-8")',
+      "    sys.exit(0)",
+      "if mode == 'not_object':",
+      '    adapter.joinpath("adapter_manifest.json").write_text("[]\\n", encoding="utf-8")',
+      "    sys.exit(0)",
+      "if mode == 'directory':",
+      '    adapter.joinpath("adapter_manifest.json").mkdir()',
+      "    sys.exit(0)",
+      "manifest = {",
+      "    'schema': 'bench-observation-adapter-manifest.v1',",
+      "    'base_model': cfg.get('base_model'),",
+      "    'base_model_revision': cfg.get('base_model_revision'),",
+      "    'adapter_format': cfg.get('adapter_format'),",
+      "    'tokenizer': cfg.get('tokenizer'),",
+      "    'tokenizer_revision': cfg.get('tokenizer_revision'),",
+      "    'peft_config': {'peft_type': 'LORA', 'r': 8, 'lora_alpha': 16, 'target_modules': ['q_proj', 'v_proj']},",
+      "}",
+      "for key, value in (mutation.get('set') or {}).items():",
+      "    manifest[key] = value",
+      "for key in (mutation.get('remove') or []):",
+      "    manifest.pop(key, None)",
+      'adapter.joinpath("adapter_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True) + "\\n", encoding="utf-8")',
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  return `${python} ${file} ${mutationFile}`;
+}
+
+function expectRunRejected(tmp, label, jobDir, trainerCommand, expectedCode) {
+  const adapterDir = path.join(tmp, `prov-adapter-neg-${label}`);
+  const outDir = path.join(tmp, `prov-run-neg-${label}`);
+  const result = runCli([
+    "run-training-job",
+    "--job",
+    jobDir,
+    "--adapter-dir",
+    adapterDir,
+    "--trainer-command",
+    trainerCommand,
+    "--out",
+    outDir,
+  ]);
+  if (result.status !== 1 || !String(result.stderr).includes(expectedCode)) {
+    fail(
+      `run-training-job ${label} 应退出码 1 且 stderr 含 ${expectedCode}，实际 rc=${result.status} stderr=${String(result.stderr).slice(0, 300)}`,
+    );
+  }
+  if (existsSync(path.join(outDir, "training_run.json"))) {
+    fail(`run-training-job ${label} 被拒绝后不应写 training_run.json`);
+  }
+}
+
+function snapshotTree(root) {
+  const snapshot = {};
+  if (!existsSync(root)) return snapshot;
+  if (statSync(root).isFile()) {
+    snapshot[""] = sha256Hex(readFileSync(root));
+    return snapshot;
+  }
+  const walk = (dir, prefix) => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) walk(full, rel);
+      else if (entry.isFile()) snapshot[rel] = sha256Hex(readFileSync(full));
+    }
+  };
+  walk(root, "");
+  return snapshot;
+}
+
+function snapshotDiff(before, after) {
+  const added = Object.keys(after)
+    .filter((key) => !(key in before))
+    .sort();
+  const changed = Object.keys(after)
+    .filter((key) => key in before && before[key] !== after[key])
+    .sort();
+  const removed = Object.keys(before)
+    .filter((key) => !(key in after))
+    .sort();
+  return { added, changed, removed };
+}
+
+function fingerprintTree(roots) {
+  const fingerprint = {};
+  for (const [label, root] of roots) {
+    for (const [rel, sha] of Object.entries(snapshotTree(root))) {
+      fingerprint[`${label}/${rel}`] = sha;
+    }
+  }
+  return fingerprint;
 }
 
 const CHECKS = {
@@ -1461,6 +1601,1485 @@ const CHECKS = {
         fail(`registry status/audit 不符：valid=${status.valid} adapters=${JSON.stringify(status.adapters)} events=${JSON.stringify(events)}`);
       }
       return `registry 5 条审计：fresh blocked 不设 active → A registered（record 绑定 package/dataset/input digests/config_hash/seed/eval_report）→ B low 被 max_drop 阻止 active 保留 A 且 rollback_basis=A → B good 晋升（previous=A）→ rollback 回 A；adapter-status valid=true / 2 adapters / audit seq 1..5 连续`;
+    });
+  },
+
+  "us-ability-training-heldout-eval.acc-ability-training-heldout-eval-1": () => {
+    return withTmp((tmp) => {
+      const outA = path.join(tmp, "eval-set-a");
+      const outB = path.join(tmp, "eval-set-b");
+      const summaryA = cliJson(["export-eval-set", "--package", V24_PKG(), "--out", outA], 0);
+      const summaryB = cliJson(["export-eval-set", "--package", V24_PKG(), "--out", outB], 0);
+
+      const evalA = path.join(outA, "eval_set.jsonl");
+      const evalB = path.join(outB, "eval_set.jsonl");
+      const manA = path.join(outA, "eval_set_manifest.json");
+      const manB = path.join(outB, "eval_set_manifest.json");
+      for (const file of [evalA, evalB, manA, manB]) {
+        if (!existsSync(file) || !statSync(file).isFile()) fail(`导出缺少文件：${file}`);
+      }
+      const evalBytesA = readFileSync(evalA);
+      const evalBytesB = readFileSync(evalB);
+      const manBytesA = readFileSync(manA);
+      const manBytesB = readFileSync(manB);
+      if (!evalBytesA.equals(evalBytesB)) fail("两次导出的 eval_set.jsonl 字节不一致");
+      if (!manBytesA.equals(manBytesB)) fail("两次导出的 eval_set_manifest.json 字节不一致");
+      const evalSha = sha256Hex(evalBytesA);
+      const manSha = sha256Hex(manBytesA);
+      if (evalSha !== summaryA.eval_set_sha256 || evalSha !== summaryB.eval_set_sha256) {
+        fail(`eval_set sha256 与导出摘要不一致：${evalSha}`);
+      }
+      if (manSha !== summaryA.eval_set_manifest_sha256 || manSha !== summaryB.eval_set_manifest_sha256) {
+        fail(`manifest sha256 与导出摘要不一致：${manSha}`);
+      }
+      if (summaryA.schema !== "bench-observation-eval-set-export.v1") {
+        fail(`导出摘要 schema 不符：${summaryA.schema}`);
+      }
+      if (
+        summaryA.package_id !== "obs-pkg-2da2df50bb509089" ||
+        summaryA.dataset_id !== "obs-train-e2b7a74f7a2c24f2" ||
+        summaryA.split !== "test" ||
+        summaryA.row_count !== 3 ||
+        summaryB.row_count !== 3
+      ) {
+        fail("导出摘要绑定字段不符");
+      }
+      if (summaryA.out_dir !== realpathSync(outA)) fail(`out_dir 应为 resolve 后的绝对路径：${summaryA.out_dir}`);
+      if (summaryA.eval_set_path !== path.join(realpathSync(outA), "eval_set.jsonl")) fail("eval_set_path 不符");
+      if (summaryA.manifest_path !== path.join(realpathSync(outA), "eval_set_manifest.json")) fail("manifest_path 不符");
+
+      const text = evalBytesA.toString("utf8");
+      if (!text.endsWith("\n")) fail("eval_set.jsonl 未以换行结尾");
+      const lines = text.slice(0, -1).split("\n");
+      if (lines.length !== 3) fail(`eval_set.jsonl 应 3 行，实际 ${lines.length}`);
+      const rows = lines.map((line) => JSON.parse(line));
+      const expectedRows = [
+        {
+          sample_key: "29160de4-5b2f-426d-a1bc-148808ba284c",
+          ability_id: "commercial-analysis-research",
+          ability_version: "1.0.0",
+        },
+        {
+          sample_key: "3392484a-4bb6-493f-b101-a78af63130a1",
+          ability_id: "local-ops-smoke",
+          ability_version: "1.0.1",
+        },
+        {
+          sample_key: "9afedee9-b4c2-4736-bd7e-6d832abb3fdd",
+          ability_id: "local-ops-smoke",
+          ability_version: "1.0.0",
+        },
+      ];
+      for (let i = 0; i < expectedRows.length; i += 1) {
+        const row = rows[i];
+        const expected = expectedRows[i];
+        if (
+          Object.keys(row).length !== 3 ||
+          row.sample_key !== expected.sample_key ||
+          row.ability_id !== expected.ability_id ||
+          row.ability_version !== expected.ability_version
+        ) {
+          fail(`eval_set 第 ${i} 行不符：${JSON.stringify(row)}`);
+        }
+        if (JSON.stringify(canonicalJson(row)) !== lines[i]) {
+          fail(`eval_set 第 ${i} 行不是 canonical JSON：${lines[i]}`);
+        }
+        for (const forbidden of ["messages", "response", "prompt"]) {
+          if (forbidden in row) fail(`eval_set 行不应含训练字段 ${forbidden}`);
+        }
+      }
+      const sortedKeys = rows.map((row) => row.sample_key);
+      if (JSON.stringify(sortedKeys) !== JSON.stringify([...sortedKeys].sort())) {
+        fail("eval_set 行未按 sample_key 升序排列");
+      }
+
+      const normalized = rows.map((row) => ({
+        ...row,
+        ability_key: `${row.ability_id}@${row.ability_version}`,
+      }));
+      const canonicalDigest = sha256Hex(
+        Buffer.from(
+          normalized.map((row) => `${JSON.stringify(canonicalJson(row))}\n`).join(""),
+          "utf8",
+        ),
+      );
+      const expectedDigest = "6a4254d0f2f033d09e2bebca7af85b29eb7ba274232f32aacd20492412122a15";
+      if (canonicalDigest !== expectedDigest || summaryA.eval_set_digest !== expectedDigest) {
+        fail(`规范 digest 不符：${canonicalDigest}/${summaryA.eval_set_digest}`);
+      }
+
+      const manText = manBytesA.toString("utf8");
+      const manifest = JSON.parse(manText);
+      const expectedAbilityKeys = [
+        "commercial-analysis-research@1.0.0",
+        "local-ops-smoke@1.0.0",
+        "local-ops-smoke@1.0.1",
+      ];
+      if (manifest.schema !== "bench-observation-eval-set-manifest.v1") {
+        fail(`manifest schema 不符：${manifest.schema}`);
+      }
+      if (manifest.package_id !== "obs-pkg-2da2df50bb509089") fail("manifest package_id 不符");
+      if (manifest.dataset_id !== "obs-train-e2b7a74f7a2c24f2") fail("manifest dataset_id 不符");
+      if (manifest.package_manifest_sha256 !== "11684a1848359255b93382fdb2d43ccb065d7fbd0f22531c77be53c01cf0908a") {
+        fail("manifest package_manifest_sha256 不符");
+      }
+      if (manifest.split !== "test") fail("manifest split 应为 test");
+      if (manifest.row_count !== 3) fail("manifest row_count 应为 3");
+      if (JSON.stringify(manifest.ability_keys) !== JSON.stringify(expectedAbilityKeys)) {
+        fail(`manifest ability_keys 不符：${JSON.stringify(manifest.ability_keys)}`);
+      }
+      const expectedSamples = {
+        "commercial-analysis-research@1.0.0": 1,
+        "local-ops-smoke@1.0.0": 1,
+        "local-ops-smoke@1.0.1": 1,
+      };
+      if (JSON.stringify(manifest.samples_by_ability) !== JSON.stringify(expectedSamples)) {
+        fail(`manifest samples_by_ability 不符：${JSON.stringify(manifest.samples_by_ability)}`);
+      }
+      const evalBlock = manifest.eval_set || {};
+      if (
+        evalBlock.file !== "eval_set.jsonl" ||
+        evalBlock.rows !== 3 ||
+        evalBlock.bytes !== evalBytesA.length ||
+        evalBlock.sha256 !== evalSha ||
+        evalBlock.digest !== expectedDigest ||
+        evalSha !== "8cb38d0d3f15e8b8bfb13f1d608479c45f68a15ef604f86b537329a3cd84df8b" ||
+        evalBytesA.length !== 346
+      ) {
+        fail(`manifest eval_set 块不符：${JSON.stringify(evalBlock)}`);
+      }
+      if (!manifest.policy || typeof manifest.policy !== "object" || Array.isArray(manifest.policy)) {
+        fail("manifest 缺少 policy");
+      }
+      if (manText.includes("generated_at") || manText.includes("created_at")) {
+        fail("manifest 不应含时间戳");
+      }
+      if (
+        manText.includes(tmp) ||
+        manText.includes(realpathSync(tmp)) ||
+        manText.includes(outA) ||
+        manText.includes(realpathSync(outA))
+      ) {
+        fail("manifest 不应含绝对路径");
+      }
+      if (manText !== `${JSON.stringify(manifest, null, 2)}\n`) {
+        fail("manifest 不是 indent=2 换行结尾的确定序列化");
+      }
+
+      const validation = cliJson(["validate-eval-set", "--package", V24_PKG(), "--eval-set", outA], 0);
+      if (validation.schema !== "bench-observation-eval-set-validation.v1") {
+        fail(`validation schema 不符：${validation.schema}`);
+      }
+      if (
+        validation.valid !== true ||
+        !Array.isArray(validation.failed_checks) ||
+        validation.failed_checks.length !== 0
+      ) {
+        fail(
+          `合法评估集 validate 应 valid=true/failed_checks=[]，实际 ${JSON.stringify({
+            valid: validation.valid,
+            failed: validation.failed_checks,
+            errors: validation.errors,
+          })}`,
+        );
+      }
+      if ((validation.errors || []).length !== 0) {
+        fail(`合法评估集 errors 应为空：${JSON.stringify(validation.errors)}`);
+      }
+      if (validation.row_count !== 3) fail(`validation row_count 应为 3，实际 ${validation.row_count}`);
+      if (JSON.stringify(validation.ability_keys) !== JSON.stringify(expectedAbilityKeys)) {
+        fail("validation ability_keys 不符");
+      }
+      if (validation.eval_set_manifest_sha256 !== manSha) {
+        fail("validation eval_set_manifest_sha256 应为 manifest 文件 sha256");
+      }
+      if (validation.package_manifest_sha256 !== manifest.package_manifest_sha256) {
+        fail("validation package_manifest_sha256 不符");
+      }
+      const requiredChecks = [
+        "package_valid",
+        "eval_set_manifest_exists",
+        "eval_set_manifest_json_parse",
+        "eval_set_manifest_schema",
+        "eval_set_file_exists",
+        "eval_set_file_sha256",
+        "eval_set_file_bytes",
+        "eval_set_jsonl_parse",
+        "eval_rows_schema",
+        "eval_rows_unique_sample_keys",
+        "eval_set_digest_matches_manifest",
+        "manifest_row_count_matches",
+        "manifest_ability_keys_match",
+        "manifest_binds_package",
+        "manifest_split_is_test",
+        "no_train_validation_leakage",
+        "eval_rows_known_in_package_test_split",
+        "eval_rows_cover_test_split",
+      ];
+      const checkMap = new Map((validation.checks || []).map((item) => [item.name, item]));
+      for (const name of requiredChecks) {
+        if (checkMap.get(name)?.ok !== true) fail(`validate-eval-set check 缺失或未通过：${name}`);
+      }
+      if (!(validation.checks || []).every((item) => item.ok === true)) {
+        fail(`validate-eval-set 存在未通过 check：${JSON.stringify(validation.checks)}`);
+      }
+
+      const legacyOut = path.join(tmp, "legacy-v19-out");
+      const legacyResult = runCli(["export-eval-set", "--package", V19_PKG(), "--out", legacyOut]);
+      if (
+        legacyResult.status !== 1 ||
+        !String(legacyResult.stderr).includes("PACKAGE_NOT_READY") ||
+        existsSync(legacyOut)
+      ) {
+        fail(
+          `v19 legacy 包应 PACKAGE_NOT_READY 且不产产物，实际 rc=${legacyResult.status} stderr=${String(legacyResult.stderr).slice(0, 200)}`,
+        );
+      }
+
+      return `v24 包两次导出 eval_set.jsonl(346B/3行/canonical digest=${expectedDigest.slice(0, 12)}…)/eval_set_manifest.json 字节与 sha256 完全一致；eval_set 三键按 sample_key 升序；manifest 绑定 package_id=obs-pkg-2da2df50bb509089、dataset_id=obs-train-e2b7a74f7a2c24f2、package_manifest_sha256=11684a18…、split=test、row_count=3、ability_keys 3 项与 eval_set 块 sha256/digest；validate-eval-set exit 0、valid=true、failed_checks=[]、manifest_sha256=${manSha.slice(0, 12)}…；v19 legacy 包导出被 PACKAGE_NOT_READY 拒绝且不产产物`;
+    });
+  },
+
+  "us-ability-training-heldout-eval.acc-ability-training-heldout-eval-2": () => {
+    return withTmp((tmp) => {
+      const evalDir = path.join(tmp, "eval-frozen");
+      cliJson(["export-eval-set", "--package", V24_PKG(), "--out", evalDir], 0);
+      const evalFile = path.join(evalDir, "eval_set.jsonl");
+      const manifestFile = path.join(evalDir, "eval_set_manifest.json");
+      const manifestBytes = readFileSync(manifestFile);
+      const manifest = JSON.parse(manifestBytes.toString("utf8"));
+      const manifestSha = sha256Hex(manifestBytes);
+
+      const base = setupLoop(tmp, 42, "42");
+      const resultsFile = path.join(tmp, "heldout-results.jsonl");
+      const resultRows = [
+        { sample_key: "29160de4-5b2f-426d-a1bc-148808ba284c", metrics: { accuracy: 1.0, faithfulness: 0.9 } },
+        { sample_key: "3392484a-4bb6-493f-b101-a78af63130a1", metrics: { accuracy: 0.5, faithfulness: 0.7 } },
+        { sample_key: "9afedee9-b4c2-4736-bd7e-6d832abb3fdd", metrics: { accuracy: 0.0, faithfulness: null } },
+      ];
+      writeFileSync(
+        resultsFile,
+        resultRows.map((row) => `${JSON.stringify(row)}\n`).join(""),
+        "utf8",
+      );
+
+      const dirReport = buildLoopReport(tmp, base.runDir, evalDir, resultsFile, "heldout-report-dir.json");
+      const r = dirReport.report;
+      if (r.eval_set_manifest_sha256 !== manifestSha) {
+        fail(`冻结目录报告应绑定 eval_set_manifest_sha256=${manifestSha}，实际 ${r.eval_set_manifest_sha256}`);
+      }
+      if (r.eval_set_digest !== manifest.eval_set.digest) {
+        fail("报告 eval_set_digest 应等于 manifest.eval_set.digest");
+      }
+      const reportEvalBlock = r.eval_set || {};
+      if (
+        reportEvalBlock.manifest_sha256 !== manifestSha ||
+        reportEvalBlock.package_id !== manifest.package_id ||
+        reportEvalBlock.dataset_id !== manifest.dataset_id ||
+        reportEvalBlock.package_manifest_sha256 !== manifest.package_manifest_sha256 ||
+        reportEvalBlock.split !== "test" ||
+        reportEvalBlock.digest !== manifest.eval_set.digest ||
+        reportEvalBlock.rows !== 3 ||
+        JSON.stringify(reportEvalBlock.abilities) !== JSON.stringify(manifest.ability_keys)
+      ) {
+        fail(`报告 eval_set 块不符：${JSON.stringify(reportEvalBlock)}`);
+      }
+      if (r.sample_count !== 3 || r.result_count !== 3 || r.missing_sample_count !== 0) {
+        fail(`冻结目录报告计数不符：${r.sample_count}/${r.result_count}/${r.missing_sample_count}`);
+      }
+      const metric = (actual, value, n, nullCount, absent) =>
+        actual?.value === value && actual?.n === n && actual?.null === nullCount && actual?.absent === absent;
+      if (
+        !metric(r.metrics?.accuracy, 0.5, 3, 0, 0) ||
+        !metric(r.metrics?.faithfulness, 0.8, 2, 1, 0)
+      ) {
+        fail(`冻结目录报告 metrics 不符：${JSON.stringify(r.metrics)}`);
+      }
+      const again = buildLoopReport(tmp, base.runDir, evalDir, resultsFile, "heldout-report-dir-again.json");
+      if (again.report.report_id !== r.report_id) fail("同 run/目录/results 应复算同一 report_id");
+      if (readFileSync(again.path, "utf8") !== readFileSync(dirReport.path, "utf8")) {
+        fail("同 run/目录/results 重跑报告字节应一致");
+      }
+
+      const bareFile = path.join(tmp, "eval-set-bare.jsonl");
+      writeFileSync(bareFile, readFileSync(evalFile));
+      const fileReport = buildLoopReport(tmp, base.runDir, bareFile, resultsFile, "heldout-report-file.json");
+      if ("eval_set_manifest_sha256" in fileReport.report) {
+        fail("裸 JSONL 报告不应含 eval_set_manifest_sha256");
+      }
+      if (
+        JSON.stringify(Object.keys(fileReport.report.eval_set || {}).sort()) !==
+        JSON.stringify(["abilities", "digest", "rows"])
+      ) {
+        fail(`裸 JSONL eval_set 块应仅含 abilities/digest/rows：${JSON.stringify(fileReport.report.eval_set)}`);
+      }
+      for (const field of ["sample_count", "result_count", "missing_sample_count", "metrics", "by_ability"]) {
+        if (JSON.stringify(fileReport.report[field]) !== JSON.stringify(r[field])) {
+          fail(`冻结目录与裸 JSONL 报告的 ${field} 应一致`);
+        }
+      }
+      const legacyReportId = pythonControl(
+        [
+          "import json",
+          "from src.bench.obs import training_loop as obs_loop",
+          `report = json.load(open(${JSON.stringify(fileReport.path)}, encoding="utf-8"))`,
+          'core = {key: report[key] for key in ("run_id", "job_id", "package_id", "dataset_id", "package_manifest_sha256", "config_hash", "seed", "adapter_id", "adapter_digest", "eval_set_digest", "metrics", "by_ability")}',
+          'print("obs-eval-" + obs_loop._sha256_text(obs_loop._canonical_json({"schema": "bench-observation-eval-report.v1", **core}))[:16])',
+        ].join("\n"),
+        "裸 JSONL report_id 复算",
+      );
+      if (fileReport.report.report_id !== legacyReportId) {
+        fail(`裸 JSONL report_id 公式不符：${fileReport.report.report_id} vs ${legacyReportId}`);
+      }
+      if (fileReport.report.report_id === r.report_id) {
+        fail("冻结目录与裸 JSONL 的 report_id 应不同（后者纳入 manifest sha256）");
+      }
+
+      const copyDir = (name) => {
+        const target = path.join(tmp, name);
+        cpSync(evalDir, target, { recursive: true });
+        return target;
+      };
+      const replaceRow = (dir, sampleKey, replacement) => {
+        const rows = readJsonl(path.join(dir, "eval_set.jsonl")).map((row) =>
+          row.sample_key === sampleKey ? replacement : row,
+        );
+        writeFileSync(
+          path.join(dir, "eval_set.jsonl"),
+          rows.map((row) => `${JSON.stringify(canonicalJson(row))}\n`).join(""),
+          "utf8",
+        );
+      };
+
+      const leakKeyVal = "180d536b-84e0-43bd-98ec-b4eb99f6ad99";
+      const leakKeyTrain = "d3336527-4652-4cd3-80da-0bf23133ece9";
+      const leakageDirs = [];
+      for (const leakKey of [leakKeyVal, leakKeyTrain]) {
+        const leakDir = copyDir(`eval-leak-${leakKey.slice(0, 8)}`);
+        replaceRow(leakDir, "29160de4-5b2f-426d-a1bc-148808ba284c", {
+          sample_key: leakKey,
+          ability_id: "commercial-analysis-research",
+          ability_version: "1.0.0",
+        });
+        const validation = cliJson(["validate-eval-set", "--package", V24_PKG(), "--eval-set", leakDir], 1);
+        if (validation.valid !== false) fail(`泄漏评估集应 invalid：${leakKey}`);
+        const leakage = (validation.errors || []).find((entry) => entry.code === "EVAL_SET_LEAKAGE");
+        if (!leakage || !Array.isArray(leakage.sample_keys) || !leakage.sample_keys.includes(leakKey)) {
+          fail(
+            `泄漏评估集应报 EVAL_SET_LEAKAGE 且 sample_keys 含 ${leakKey}：${JSON.stringify(validation.errors)}`,
+          );
+        }
+        if (hasFailedCheck(validation, "no_train_validation_leakage") !== true) {
+          fail("泄漏评估集 failed_checks 应含 no_train_validation_leakage");
+        }
+        leakageDirs.push(leakDir);
+      }
+
+      const unknownDir = copyDir("eval-unknown");
+      replaceRow(unknownDir, "29160de4-5b2f-426d-a1bc-148808ba284c", {
+        sample_key: "00000000-0000-4000-8000-000000000000",
+        ability_id: "commercial-analysis-research",
+        ability_version: "1.0.0",
+      });
+      const unknownValidation = cliJson(
+        ["validate-eval-set", "--package", V24_PKG(), "--eval-set", unknownDir],
+        1,
+      );
+      const unknownCodes = (unknownValidation.errors || []).map((entry) => entry.code);
+      if (unknownValidation.valid !== false || !unknownCodes.includes("EVAL_SET_INVALID")) {
+        fail(`未知 sample_key 应 EVAL_SET_INVALID：${JSON.stringify(unknownValidation.errors)}`);
+      }
+      if (unknownCodes.includes("EVAL_SET_LEAKAGE")) fail("未知 sample_key 不应报 EVAL_SET_LEAKAGE");
+
+      const tamperManifest = (name, mutate) => {
+        const dir = copyDir(name);
+        const file = path.join(dir, "eval_set_manifest.json");
+        const doc = readJson(file);
+        mutate(doc);
+        writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+        return dir;
+      };
+      const tamperedDigestDir = tamperManifest("eval-tamper-digest", (doc) => {
+        doc.eval_set.digest = "0".repeat(64);
+      });
+      const tamperedShaDir = tamperManifest("eval-tamper-sha", (doc) => {
+        doc.eval_set.sha256 = "0".repeat(64);
+      });
+      for (const [label, dir] of [
+        ["tamper-digest", tamperedDigestDir],
+        ["tamper-sha", tamperedShaDir],
+      ]) {
+        const validation = cliJson(["validate-eval-set", "--package", V24_PKG(), "--eval-set", dir], 1);
+        const codes = (validation.errors || []).map((entry) => entry.code);
+        if (validation.valid !== false || !codes.includes("EVAL_SET_INVALID")) {
+          fail(`${label} 应 EVAL_SET_INVALID：${JSON.stringify(validation.errors)}`);
+        }
+      }
+
+      // build-eval-report must reject every invalid frozen directory without writing --out.
+      for (const [label, dir] of [
+        ["leak-val", leakageDirs[0]],
+        ["leak-train", leakageDirs[1]],
+        ["unknown", unknownDir],
+        ["tamper-digest", tamperedDigestDir],
+        ["tamper-sha", tamperedShaDir],
+      ]) {
+        const out = path.join(tmp, `report-invalid-${label}.json`);
+        const result = runCli([
+          "build-eval-report",
+          "--run",
+          base.runDir,
+          "--eval-set",
+          dir,
+          "--results",
+          resultsFile,
+          "--out",
+          out,
+        ]);
+        if (result.status === 0) fail(`build-eval-report 对 invalid 目录 ${label} 应非零退出`);
+        if (!String(result.stderr).includes("EVAL_SET_INVALID")) {
+          fail(
+            `build-eval-report 对 invalid 目录 ${label} stderr 应含 EVAL_SET_INVALID：${String(result.stderr).slice(0, 200)}`,
+          );
+        }
+        if (existsSync(out)) fail(`build-eval-report 对 invalid 目录 ${label} 不应产生 --out 报告`);
+      }
+
+      // Legacy bare JSONL usage still works with the full legacy eval-set path (loop-2 style inputs).
+      const legacyInputs = writeLoopInputs(tmp);
+      const legacyReport = buildLoopReport(
+        tmp,
+        base.runDir,
+        legacyInputs.evalSet,
+        legacyInputs.resultsGood,
+        "heldout-legacy-report.json",
+      );
+      if (
+        "eval_set_manifest_sha256" in legacyReport.report ||
+        !String(legacyReport.report.report_id || "").startsWith("obs-eval-")
+      ) {
+        fail(`旧裸 JSONL 用法报告不符：${JSON.stringify(Object.keys(legacyReport.report))}`);
+      }
+      if (legacyReport.report.sample_count !== 9 || legacyReport.report.result_count !== 9) {
+        fail(
+          `旧裸 JSONL 报告计数不符：${legacyReport.report.sample_count}/${legacyReport.report.result_count}`,
+        );
+      }
+
+      return `合法冻结目录 → 报告绑定 eval_set_manifest_sha256=${manifestSha.slice(0, 12)}… 与 eval_set_digest=${manifest.eval_set.digest.slice(0, 12)}…、eval_set 块含 manifest_sha256/package_id/dataset_id/package_manifest_sha256/split=test，metrics/by_ability 与裸 JSONL 文件模式一致且重跑同一 report_id；validation 键 180d536b…/d3336527… 泄漏反例 → EVAL_SET_LEAKAGE（sample_keys 含泄漏键）；未知 sample_key 与篡改 manifest digest/sha256 反例 → EVAL_SET_INVALID；build-eval-report 对 5 类 invalid 目录均非零退出、stderr 含 EVAL_SET_INVALID 且不产报告；旧裸 JSONL 9 行报告仍成功且 report_id=${legacyReport.report.report_id}（公式与旧实现一致）`;
+    });
+  },
+
+  "us-ability-training-adapter-provenance.acc-ability-training-adapter-provenance-1": () => {
+    return withTmp((tmp) => {
+      const baseConfig = {
+        base_model: "Qwen/Qwen3-8B",
+        base_model_revision: "rev-2026-12-29",
+        adapter_format: "peft-lora",
+        tokenizer: "Qwen/Qwen3-8B-tokenizer",
+        tokenizer_revision: "tok-v1",
+        seed: 42,
+        hyperparameters: { epochs: 1, lr: 0.0001 },
+      };
+      const writeCfg = (name, value) => {
+        const file = path.join(tmp, `prov-config-${name}.json`);
+        writeFileSync(file, `${JSON.stringify(value)}\n`);
+        return file;
+      };
+      const badConfigs = [
+        ["missing-revision", Object.fromEntries(Object.entries(baseConfig).filter(([k]) => k !== "base_model_revision"))],
+        ["missing-format", Object.fromEntries(Object.entries(baseConfig).filter(([k]) => k !== "adapter_format"))],
+        ["empty-revision", { ...baseConfig, base_model_revision: "" }],
+        ["empty-format", { ...baseConfig, adapter_format: "  " }],
+        ["non-string-revision", { ...baseConfig, base_model_revision: 20261229 }],
+        ["non-string-format", { ...baseConfig, adapter_format: ["peft-lora"] }],
+        ["empty-tokenizer", { ...baseConfig, tokenizer: "" }],
+        ["non-string-tokenizer-revision", { ...baseConfig, tokenizer_revision: 1 }],
+      ];
+      for (const [label, config] of badConfigs) {
+        const outDir = path.join(tmp, `prov-job-bad-${label}`);
+        const res = runCli([
+          "prepare-training-job",
+          "--package",
+          V24_PKG(),
+          "--config",
+          writeCfg(label, config),
+          "--out",
+          outDir,
+        ]);
+        if (res.status !== 2 || !String(res.stderr).includes("CONFIG_INVALID")) {
+          fail(
+            `config ${label} 应退出码 2 且 stderr 含 CONFIG_INVALID，实际 rc=${res.status} stderr=${String(res.stderr).slice(0, 200)}`,
+          );
+        }
+        if (existsSync(outDir)) fail(`config ${label} 被拒绝后不应创建 job 输出目录`);
+      }
+
+      const minimalConfig = {
+        base_model: "Qwen/Qwen3-8B",
+        base_model_revision: "rev-2026-12-29",
+        adapter_format: "peft-lora",
+        seed: 42,
+      };
+      const minimalJobDir = path.join(tmp, "prov-job-minimal");
+      const jobMinimal = cliJson(
+        ["prepare-training-job", "--package", V24_PKG(), "--config", writeCfg("minimal", minimalConfig), "--out", minimalJobDir],
+        0,
+      );
+      if (
+        jobMinimal.config.base_model_revision !== "rev-2026-12-29" ||
+        jobMinimal.config.adapter_format !== "peft-lora" ||
+        !jobMinimal.config_hash ||
+        !jobMinimal.job_id
+      ) {
+        fail("缺省可选 tokenizer 的合规 config 应保留 base_model_revision/adapter_format 且产出 config_hash/job_id");
+      }
+      const jobNull = cliJson(
+        [
+          "prepare-training-job",
+          "--package",
+          V24_PKG(),
+          "--config",
+          writeCfg("null-optional", { ...minimalConfig, tokenizer: null, tokenizer_revision: null }),
+          "--out",
+          path.join(tmp, "prov-job-null-optional"),
+        ],
+        0,
+      );
+      if (jobNull.config.tokenizer !== null || jobNull.config.tokenizer_revision !== null) {
+        fail("显式 tokenizer/tokenizer_revision=null 应被接受并保留");
+      }
+      const jobOtherRev = cliJson(
+        [
+          "prepare-training-job",
+          "--package",
+          V24_PKG(),
+          "--config",
+          writeCfg("other-rev", { ...minimalConfig, base_model_revision: "rev-other" }),
+          "--out",
+          path.join(tmp, "prov-job-other-rev"),
+        ],
+        0,
+      );
+      if (jobOtherRev.config_hash === jobMinimal.config_hash || jobOtherRev.job_id === jobMinimal.job_id) {
+        fail("更换 base_model_revision 应改变 config_hash 与 job_id");
+      }
+      const fullJobDir = path.join(tmp, "prov-job-full");
+      const fullJob = cliJson(
+        ["prepare-training-job", "--package", V24_PKG(), "--config", writeCfg("full", baseConfig), "--out", fullJobDir],
+        0,
+      );
+      if (
+        fullJob.config.tokenizer !== "Qwen/Qwen3-8B-tokenizer" ||
+        fullJob.config.tokenizer_revision !== "tok-v1"
+      ) {
+        fail("显式 tokenizer/tokenizer_revision 应保留在 training_job.json config 中");
+      }
+
+      const trainer = (name, mutation) => writeProvenanceTrainer(tmp, name, mutation);
+      const adapterDir = path.join(tmp, "prov-adapter-full");
+      const runDir = path.join(tmp, "prov-run-full");
+      const run = cliJson(
+        [
+          "run-training-job",
+          "--job",
+          fullJobDir,
+          "--adapter-dir",
+          adapterDir,
+          "--trainer-command",
+          trainer("ok", {}),
+          "--trainer-label",
+          "probe-provenance-trainer",
+          "--out",
+          runDir,
+        ],
+        0,
+      );
+      if (run.schema !== "bench-observation-training-run.v1") {
+        fail(`run schema 不符：${run.schema}`);
+      }
+      const manifestBytes = readFileSync(path.join(adapterDir, "adapter_manifest.json"));
+      const manifestDigest = sha256Hex(manifestBytes);
+      if (run.adapter_manifest_digest !== manifestDigest) {
+        fail("adapter_manifest_digest 应等于 adapter_manifest.json 原始字节 sha256");
+      }
+      if (run.evidence?.adapter_manifest_digest !== manifestDigest) {
+        fail("evidence.adapter_manifest_digest 应与顶层一致");
+      }
+      if (run.adapter?.files?.["adapter_manifest.json"]?.sha256 !== manifestDigest) {
+        fail("adapter.files 应包含 adapter_manifest.json 的 sha256");
+      }
+      if (run.adapter?.files?.["adapter_manifest.json"]?.bytes !== manifestBytes.length) {
+        fail("adapter.files 应包含 adapter_manifest.json 的 bytes");
+      }
+      const expectedProvenance = {
+        base_model: "Qwen/Qwen3-8B",
+        base_model_revision: "rev-2026-12-29",
+        tokenizer: "Qwen/Qwen3-8B-tokenizer",
+        tokenizer_revision: "tok-v1",
+        adapter_format: "peft-lora",
+        peft_config: { peft_type: "LORA", r: 8, lora_alpha: 16, target_modules: ["q_proj", "v_proj"] },
+      };
+      if (
+        JSON.stringify(canonicalJson(run.adapter_provenance)) !==
+        JSON.stringify(canonicalJson(expectedProvenance))
+      ) {
+        fail(`adapter_provenance 不符：${JSON.stringify(run.adapter_provenance)}`);
+      }
+      const provenanceKeys = Object.keys(run.adapter_provenance || {}).sort().join(",");
+      if (provenanceKeys !== "adapter_format,base_model,base_model_revision,peft_config,tokenizer,tokenizer_revision") {
+        fail(`adapter_provenance 应为六键，实际 ${provenanceKeys}`);
+      }
+      const fileDigestMap = Object.fromEntries(
+        Object.entries(run.adapter.files).map(([name, entry]) => [name, entry.sha256]),
+      );
+      if (!("adapter_manifest.json" in fileDigestMap)) {
+        fail("adapter.files 摘要映射应包含 adapter_manifest.json");
+      }
+      const recomputedDigest = sha256Hex(JSON.stringify(canonicalJson(fileDigestMap)));
+      if (recomputedDigest !== run.adapter.adapter_digest) {
+        fail("adapter_digest 应由含 adapter_manifest.json 的规范化文件摘要映射重算");
+      }
+      if (run.adapter.adapter_id !== `obs-adapter-${recomputedDigest.slice(0, 16)}`) {
+        fail("adapter_id 应从含 manifest 的 adapter_digest 推导");
+      }
+      const recomputedRunId = `obs-run-${sha256Hex(
+        JSON.stringify(
+          canonicalJson({
+            schema: "bench-observation-training-run.v1",
+            job_id: fullJob.job_id,
+            adapter_digest: run.adapter.adapter_digest,
+          }),
+        ),
+      ).slice(0, 16)}`;
+      if (run.run_id !== recomputedRunId) {
+        fail(`run_id 复算不符：${run.run_id} vs ${recomputedRunId}`);
+      }
+      if (!existsSync(path.join(runDir, "training_run.json"))) fail("成功运行应写入 training_run.json");
+
+      const replay = cliJson(
+        [
+          "run-training-job",
+          "--job",
+          fullJobDir,
+          "--adapter-dir",
+          path.join(tmp, "prov-adapter-replay"),
+          "--trainer-command",
+          trainer("replay", {}),
+          "--trainer-label",
+          "probe-provenance-trainer",
+          "--out",
+          path.join(tmp, "prov-run-replay"),
+        ],
+        0,
+      );
+      if (
+        replay.run_id !== run.run_id ||
+        replay.adapter_manifest_digest !== run.adapter_manifest_digest ||
+        JSON.stringify(canonicalJson(replay.adapter_provenance)) !==
+          JSON.stringify(canonicalJson(run.adapter_provenance)) ||
+        replay.adapter.adapter_id !== run.adapter.adapter_id ||
+        replay.adapter.adapter_digest !== run.adapter.adapter_digest
+      ) {
+        fail("同 job 同 trainer 重跑应复现相同 run_id/adapter_digest/adapter_manifest_digest/adapter_provenance");
+      }
+      const peftRun = cliJson(
+        [
+          "run-training-job",
+          "--job",
+          fullJobDir,
+          "--adapter-dir",
+          path.join(tmp, "prov-adapter-peft-variant"),
+          "--trainer-command",
+          trainer("peft-variant", { set: { peft_config: { peft_type: "LORA", r: 16 } } }),
+          "--out",
+          path.join(tmp, "prov-run-peft-variant"),
+        ],
+        0,
+      );
+      if (
+        peftRun.adapter.adapter_digest === run.adapter.adapter_digest ||
+        peftRun.adapter.adapter_id === run.adapter.adapter_id ||
+        peftRun.run_id === run.run_id ||
+        peftRun.adapter_manifest_digest === run.adapter_manifest_digest ||
+        peftRun.adapter_provenance.peft_config?.r !== 16
+      ) {
+        fail("仅修改 manifest peft_config 应改变 adapter_digest/adapter_id/run_id/adapter_manifest_digest 并反映新 peft_config");
+      }
+
+      const minimalRun = cliJson(
+        [
+          "run-training-job",
+          "--job",
+          minimalJobDir,
+          "--adapter-dir",
+          path.join(tmp, "prov-adapter-minimal"),
+          "--trainer-command",
+          trainer("minimal", {}),
+          "--out",
+          path.join(tmp, "prov-run-minimal"),
+        ],
+        0,
+      );
+      if (
+        minimalRun.adapter_provenance.tokenizer !== null ||
+        minimalRun.adapter_provenance.tokenizer_revision !== null ||
+        minimalRun.adapter_provenance.base_model_revision !== "rev-2026-12-29" ||
+        minimalRun.adapter_provenance.adapter_format !== "peft-lora"
+      ) {
+        fail(`可选 provenance 缺省时应为 null，实际 ${JSON.stringify(minimalRun.adapter_provenance)}`);
+      }
+
+      const negativeCases = [
+        ["missing-manifest", { mode: "missing" }],
+        ["invalid-json", { mode: "invalid_json" }],
+        ["not-object", { mode: "not_object" }],
+        ["manifest-directory", { mode: "directory" }],
+        ["schema-mismatch", { set: { schema: "other.v1" } }],
+        ["missing-base-model", { remove: ["base_model"] }],
+        ["missing-revision", { remove: ["base_model_revision"] }],
+        ["missing-format", { remove: ["adapter_format"] }],
+        ["base-model-mismatch", { set: { base_model: "Other/Model" } }],
+        ["revision-mismatch", { set: { base_model_revision: "rev-other" } }],
+        ["format-mismatch", { set: { adapter_format: "peft-dora" } }],
+        ["tokenizer-mismatch", { set: { tokenizer: "other-tokenizer" } }],
+        ["tokenizer-revision-mismatch", { set: { tokenizer_revision: "tok-v2" } }],
+        ["empty-optional-tokenizer", { set: { tokenizer: "" } }],
+        ["non-string-tokenizer-revision", { set: { tokenizer_revision: 1 } }],
+        ["peft-config-string", { set: { peft_config: "qlora" } }],
+        ["peft-config-array", { set: { peft_config: [] } }],
+      ];
+      for (const [label, mutation] of negativeCases) {
+        expectRunRejected(tmp, label, fullJobDir, trainer(`neg-${label}`, mutation), "ADAPTER_MANIFEST_INVALID");
+      }
+
+      const prebuiltDir = path.join(tmp, "prov-prebuilt");
+      mkdirSync(prebuiltDir, { recursive: true });
+      writeFileSync(path.join(prebuiltDir, "weights.bin"), "prebuilt-weights");
+      writeFileSync(
+        path.join(prebuiltDir, "adapter_manifest.json"),
+        JSON.stringify({
+          schema: "bench-observation-adapter-manifest.v1",
+          base_model: "Qwen/Qwen3-8B",
+          base_model_revision: "rev-2026-12-29",
+          adapter_format: "peft-lora",
+          tokenizer: "Qwen/Qwen3-8B-tokenizer",
+          tokenizer_revision: "tok-v1",
+          peft_config: null,
+        }) + "\n",
+      );
+      const prebuiltRun = cliJson(
+        [
+          "run-training-job",
+          "--job",
+          fullJobDir,
+          "--adapter-dir",
+          prebuiltDir,
+          "--out",
+          path.join(tmp, "prov-run-prebuilt"),
+        ],
+        0,
+      );
+      if (
+        prebuiltRun.trainer?.mode !== "prebuilt" ||
+        prebuiltRun.adapter_provenance.peft_config !== null ||
+        prebuiltRun.adapter_manifest_digest !== sha256Hex(readFileSync(path.join(prebuiltDir, "adapter_manifest.json")))
+      ) {
+        fail("prebuilt adapter 目录带合规 manifest 应成功并保留 peft_config=null");
+      }
+      const prebuiltNoManifest = path.join(tmp, "prov-prebuilt-no-manifest");
+      mkdirSync(prebuiltNoManifest, { recursive: true });
+      writeFileSync(path.join(prebuiltNoManifest, "weights.bin"), "prebuilt-weights");
+      const prebuiltRejectOut = path.join(tmp, "prov-run-prebuilt-reject");
+      const prebuiltReject = runCli([
+        "run-training-job",
+        "--job",
+        fullJobDir,
+        "--adapter-dir",
+        prebuiltNoManifest,
+        "--out",
+        prebuiltRejectOut,
+      ]);
+      if (
+        prebuiltReject.status !== 1 ||
+        !String(prebuiltReject.stderr).includes("ADAPTER_MANIFEST_INVALID")
+      ) {
+        fail(
+          `prebuilt 目录缺 manifest 应 ADAPTER_MANIFEST_INVALID，实际 rc=${prebuiltReject.status} stderr=${String(prebuiltReject.stderr).slice(0, 200)}`,
+        );
+      }
+      if (existsSync(path.join(prebuiltRejectOut, "training_run.json"))) {
+        fail("prebuilt 缺 manifest 不应写 training_run.json");
+      }
+      const missingDirOut = path.join(tmp, "prov-run-missing-dir");
+      const missingDir = runCli([
+        "run-training-job",
+        "--job",
+        fullJobDir,
+        "--adapter-dir",
+        path.join(tmp, "prov-adapter-missing-dir"),
+        "--out",
+        missingDirOut,
+      ]);
+      if (missingDir.status !== 1 || !String(missingDir.stderr).includes("ADAPTER_MISSING")) {
+        fail(
+          `不存在的 adapter 目录应 ADAPTER_MISSING，实际 rc=${missingDir.status} stderr=${String(missingDir.stderr).slice(0, 200)}`,
+        );
+      }
+      if (existsSync(path.join(missingDirOut, "training_run.json"))) {
+        fail("ADAPTER_MISSING 不应写 training_run.json");
+      }
+      return `config 8 类缺/空/非法 base_model_revision|adapter_format|tokenizer 字段 → CONFIG_INVALID(exit 2) 且不产 job 目录；合规 config（minimal/null 可选/full）→ job 保留 provenance 且改 base_model_revision 改变 config_hash/job_id；合规 manifest → run.adapter_manifest_digest=${manifestDigest.slice(0, 12)}… + 六键 adapter_provenance（含 tokenizer/tokenizer_revision/peft_config）+ training_run.json；manifest 计入 adapter.files/adapter_digest/adapter_id/run_id 且复算一致、重跑复现，仅改 peft_config 即改变 digest/id/run；${negativeCases.length} 例（15 类）manifest 反例（缺/非 JSON/非对象/目录/schema/缺字段/不匹配/非法可选/非法 peft_config）→ ADAPTER_MANIFEST_INVALID 且不写 training_run.json；prebuilt 目录带 manifest 成功、缺 manifest 拒绝、目录不存在 ADAPTER_MISSING`;
+    });
+  },
+
+  "us-ability-training-adapter-provenance.acc-ability-training-adapter-provenance-2": () => {
+    return withTmp((tmp) => {
+      const inputs = writeLoopInputs(tmp);
+      const a = setupLoop(tmp, 42, "42");
+      const b = setupLoop(tmp, 43, "43");
+      const reportA = buildLoopReport(tmp, a.runDir, inputs.evalSet, inputs.resultsGood, "report-a-good.json");
+      const reportBLow = buildLoopReport(tmp, b.runDir, inputs.evalSet, inputs.resultsLow, "report-b-low.json");
+      const reportBGood = buildLoopReport(tmp, b.runDir, inputs.evalSet, inputs.resultsGood, "report-b-good.json");
+      const registry = path.join(tmp, "registry");
+      const fourOf = (run) => ({
+        base_model: run.adapter_provenance.base_model,
+        base_model_revision: run.adapter_provenance.base_model_revision,
+        adapter_format: run.adapter_provenance.adapter_format,
+        adapter_manifest_digest: run.adapter_manifest_digest,
+      });
+      const fourA = fourOf(a.run);
+      const fourB = fourOf(b.run);
+      const expectFour = (obj, expected, label) => {
+        for (const [key, value] of Object.entries(expected)) {
+          if (obj?.[key] !== value) {
+            fail(`${label} 的 ${key} 不符：${JSON.stringify(obj?.[key])} ≠ ${JSON.stringify(value)}`);
+          }
+        }
+      };
+
+      const freshBlocked = applyLoopGate(tmp, registry, a.runDir, reportA.path, inputs.gateFail, "01-fresh-blocked.json", 1);
+      if (freshBlocked.payload.applied !== false || freshBlocked.payload.active !== null) {
+        fail("fresh 被拒不应登记 adapter 或设置 active");
+      }
+      if (existsSync(path.join(registry, "adapters")) || existsSync(path.join(registry, "active.json"))) {
+        fail("fresh 被拒不应产生 adapters 目录或 active.json");
+      }
+
+      const registered = applyLoopGate(tmp, registry, a.runDir, reportA.path, inputs.gatePass, "02-register-a.json", 0);
+      const recordA = readJson(path.join(registry, "adapters", `${a.run.adapter.adapter_id}.json`));
+      expectFour(recordA, fourA, "adapter record A");
+      if (
+        recordA.tokenizer !== a.run.adapter_provenance.tokenizer ||
+        recordA.tokenizer_revision !== a.run.adapter_provenance.tokenizer_revision ||
+        JSON.stringify(canonicalJson(recordA.peft_config)) !==
+          JSON.stringify(canonicalJson(a.run.adapter_provenance.peft_config))
+      ) {
+        fail("adapter record A 应暴露 tokenizer/tokenizer_revision/peft_config");
+      }
+      expectFour(registered.payload.active, fourA, "registered active A");
+      expectFour(readJson(path.join(registry, "active.json")), fourA, "active.json A");
+      if (
+        registered.payload.audit_event?.event !== "adapter_registered" ||
+        registered.payload.audit_event?.seq !== 2
+      ) {
+        fail(`A 注册审计应为 adapter_registered seq=2，实际 ${JSON.stringify(registered.payload.audit_event)}`);
+      }
+
+      const blocked = applyLoopGate(tmp, registry, b.runDir, reportBLow.path, inputs.gateDrop, "03-blocked-drop.json", 1);
+      if (
+        blocked.payload.applied !== false ||
+        blocked.payload.active?.adapter_id !== a.run.adapter.adapter_id ||
+        blocked.payload.audit_event?.event !== "promotion_blocked" ||
+        blocked.payload.audit_event?.seq !== 3
+      ) {
+        fail("B low 应被 max_drop 阻止并保留 A 为 active（seq=3）");
+      }
+      expectFour(blocked.payload.audit_event?.rollback_basis, fourA, "promotion_blocked rollback_basis");
+      expectFour(blocked.payload.audit_event?.preserved_active, fourA, "promotion_blocked preserved_active");
+      expectFour(blocked.payload.active, fourA, "blocked active");
+      expectFour(readJson(path.join(registry, "active.json")), fourA, "active.json after blocked");
+
+      const promoted = applyLoopGate(tmp, registry, b.runDir, reportBGood.path, inputs.gateDrop, "04-promote-b.json", 0);
+      if (
+        promoted.payload.applied !== true ||
+        promoted.payload.active?.adapter_id !== b.run.adapter.adapter_id ||
+        promoted.payload.active?.previous_adapter_id !== a.run.adapter.adapter_id ||
+        promoted.payload.audit_event?.event !== "adapter_promoted" ||
+        promoted.payload.audit_event?.seq !== 4
+      ) {
+        fail("B good 应晋升 active 并记录 previous_adapter_id=A（seq=4）");
+      }
+      expectFour(promoted.payload.active, fourB, "promoted active B");
+      expectFour(readJson(path.join(registry, "active.json")), fourB, "active.json B");
+      expectFour(promoted.payload.audit_event?.rollback_basis, fourA, "adapter_promoted rollback_basis");
+
+      const rollback = cliJson(["rollback-adapter", "--registry", registry, "--reason", "probe-provenance-rollback"], 0);
+      if (
+        rollback.active?.adapter_id !== a.run.adapter.adapter_id ||
+        rollback.audit_event?.event !== "adapter_rolled_back" ||
+        rollback.audit_event?.seq !== 5
+      ) {
+        fail("rollback 应回到 A 并 append adapter_rolled_back seq=5");
+      }
+      expectFour(rollback.active, fourA, "rollback active A");
+      expectFour(readJson(path.join(registry, "active.json")), fourA, "active.json after rollback");
+
+      const status = cliJson(["adapter-status", "--registry", registry], 0);
+      if (status.valid !== true || !Array.isArray(status.adapters) || status.adapters.length !== 2) {
+        fail(`adapter-status 应 valid=true/2 adapters，实际 valid=${status.valid} adapters=${JSON.stringify(status.adapters)}`);
+      }
+      expectFour(status.active, fourA, "adapter-status active");
+      const statusAdapters = Object.fromEntries(status.adapters.map((item) => [item.adapter_id, item]));
+      expectFour(statusAdapters[a.run.adapter.adapter_id], fourA, "adapter-status adapters[A]");
+      expectFour(statusAdapters[b.run.adapter.adapter_id], fourB, "adapter-status adapters[B]");
+      const events = (status.audit || []).map((event) => event.event);
+      const seqs = (status.audit || []).map((event) => event.seq);
+      if (
+        JSON.stringify(events) !==
+          JSON.stringify([
+            "promotion_blocked",
+            "adapter_registered",
+            "promotion_blocked",
+            "adapter_promoted",
+            "adapter_rolled_back",
+          ]) ||
+        JSON.stringify(seqs) !== JSON.stringify([1, 2, 3, 4, 5])
+      ) {
+        fail(`registry audit 事件/seq 不符：events=${JSON.stringify(events)} seqs=${JSON.stringify(seqs)}`);
+      }
+
+      const validation = cliJson(["validate-adapter-registry", "--registry", registry], 0);
+      for (const key of ["valid", "failed_checks", "checks", "active", "adapter_count", "audit_count", "warnings"]) {
+        if (!(key in validation)) fail(`validate-adapter-registry 输出缺少 ${key}`);
+      }
+      if (
+        validation.valid !== true ||
+        validation.failed_checks.length !== 0 ||
+        validation.adapter_count !== 2 ||
+        validation.audit_count !== 5
+      ) {
+        fail(
+          `validate-adapter-registry 有效 registry 应 valid=true/failed_checks=[]/adapter_count=2/audit_count=5，实际 ${JSON.stringify({ valid: validation.valid, failed_checks: validation.failed_checks, adapter_count: validation.adapter_count, audit_count: validation.audit_count })}`,
+        );
+      }
+      const checkOk = Object.fromEntries((validation.checks || []).map((entry) => [entry.name, entry.ok]));
+      for (const adapterId of [a.run.adapter.adapter_id, b.run.adapter.adapter_id]) {
+        for (const name of [
+          `adapter_provenance_present:${adapterId}`,
+          `adapter_manifest_digest_matches:${adapterId}`,
+          `adapter_files_digest_matches:${adapterId}`,
+        ]) {
+          if (checkOk[name] !== true) fail(`有效 registry 缺少通过检查 ${name}`);
+        }
+      }
+      if (checkOk.active_provenance_matches !== true) fail("有效 registry 缺少通过检查 active_provenance_matches");
+
+      let tamperIndex = 0;
+      const tamperRegistry = (label) => {
+        const dst = path.join(tmp, `tampered-${++tamperIndex}-${label}`);
+        cpSync(registry, dst, { recursive: true });
+        return dst;
+      };
+      const writeRecord = (regDir, adapterId, record) => {
+        writeFileSync(
+          path.join(regDir, "adapters", `${adapterId}.json`),
+          `${JSON.stringify(record, null, 2)}\n`,
+        );
+      };
+      const expectInvalid = (regDir, expectedCheck, label) => {
+        const direct = runCli(["validate-adapter-registry", "--registry", regDir]);
+        if (direct.status !== 1) {
+          fail(`validate-adapter-registry ${label} 应退出码 1，实际 ${direct.status}`);
+        }
+        const payload = JSON.parse(direct.stdout);
+        if (payload.valid !== false || !hasFailedCheck(payload, expectedCheck)) {
+          fail(
+            `validate-adapter-registry ${label} 应 valid=false 且 failed_checks 含 ${expectedCheck}，实际 ${JSON.stringify(payload.failed_checks)}`,
+          );
+        }
+        const statusRes = runCli(["adapter-status", "--registry", regDir]);
+        if (statusRes.status !== 1) {
+          fail(`adapter-status ${label} 应退出码 1，实际 ${statusRes.status}`);
+        }
+        const statusPayload = JSON.parse(statusRes.stdout);
+        if (
+          statusPayload.valid !== false ||
+          JSON.stringify(statusPayload.failed_checks) !== JSON.stringify(payload.failed_checks)
+        ) {
+          fail(`adapter-status ${label} 应 valid=false 且 failed_checks 与 validate-adapter-registry 一致`);
+        }
+        return payload;
+      };
+
+      const adapterAId = a.run.adapter.adapter_id;
+      for (const field of ["base_model", "base_model_revision", "adapter_format", "adapter_manifest_digest"]) {
+        const reg = tamperRegistry(`missing-${field}`);
+        const record = readJson(path.join(reg, "adapters", `${adapterAId}.json`));
+        delete record[field];
+        writeRecord(reg, adapterAId, record);
+        expectInvalid(reg, `adapter_provenance_present:${adapterAId}`, `missing ${field}`);
+      }
+      {
+        const reg = tamperRegistry("tampered-manifest-digest");
+        const record = readJson(path.join(reg, "adapters", `${adapterAId}.json`));
+        record.adapter_manifest_digest = "f".repeat(64);
+        writeRecord(reg, adapterAId, record);
+        expectInvalid(reg, `adapter_manifest_digest_matches:${adapterAId}`, "tampered adapter_manifest_digest");
+      }
+      {
+        const reg = tamperRegistry("tampered-manifest-file-digest");
+        const record = readJson(path.join(reg, "adapters", `${adapterAId}.json`));
+        record.adapter_files["adapter_manifest.json"].sha256 = "0".repeat(64);
+        writeRecord(reg, adapterAId, record);
+        const payload = expectInvalid(
+          reg,
+          `adapter_manifest_digest_matches:${adapterAId}`,
+          "tampered adapter_manifest.json sha256",
+        );
+        if (!hasFailedCheck(payload, `adapter_files_digest_matches:${adapterAId}`)) {
+          fail("篡改 adapter_manifest.json 摘要也应触发 adapter_files_digest_matches");
+        }
+      }
+      {
+        const reg = tamperRegistry("tampered-other-file-digest");
+        const record = readJson(path.join(reg, "adapters", `${adapterAId}.json`));
+        record.adapter_files["weights.bin"].sha256 = "1".repeat(64);
+        writeRecord(reg, adapterAId, record);
+        const payload = expectInvalid(
+          reg,
+          `adapter_files_digest_matches:${adapterAId}`,
+          "tampered weights.bin sha256",
+        );
+        if (hasFailedCheck(payload, `adapter_manifest_digest_matches:${adapterAId}`)) {
+          fail("篡改其它文件摘要不应触发 adapter_manifest_digest_matches");
+        }
+      }
+      for (const field of ["base_model", "base_model_revision", "adapter_format", "adapter_manifest_digest"]) {
+        const reg = tamperRegistry(`active-${field}`);
+        const activePath = path.join(reg, "active.json");
+        const activeDoc = readJson(activePath);
+        activeDoc[field] = field === "adapter_manifest_digest" ? "a".repeat(64) : "tampered-model";
+        writeFileSync(activePath, `${JSON.stringify(activeDoc, null, 2)}\n`);
+        expectInvalid(reg, "active_provenance_matches", `tampered active.${field}`);
+      }
+
+      const gateNegRegistry = path.join(tmp, "registry-gate-neg");
+      cpSync(registry, gateNegRegistry, { recursive: true });
+      const adaptersBefore = readdirSync(path.join(gateNegRegistry, "adapters")).sort().join(",");
+      const activeBefore = readFileSync(path.join(gateNegRegistry, "active.json"), "utf8");
+      const auditBefore = readFileSync(path.join(gateNegRegistry, "audit.jsonl"), "utf8");
+      const runDoc = readJson(path.join(a.runDir, "training_run.json"));
+      const makeRunCopy = (label, mutate) => {
+        const dir = path.join(tmp, `prov-run-copy-${label}`);
+        mkdirSync(dir, { recursive: true });
+        const doc = JSON.parse(JSON.stringify(runDoc));
+        mutate(doc);
+        writeFileSync(path.join(dir, "training_run.json"), `${JSON.stringify(doc, null, 2)}\n`);
+        return dir;
+      };
+      const gateNegCases = [
+        ["missing-digest", (doc) => { delete doc.adapter_manifest_digest; }],
+        ["missing-provenance", (doc) => { delete doc.adapter_provenance; }],
+        ["incomplete-provenance", (doc) => { delete doc.adapter_provenance.adapter_format; }],
+        ["digest-mismatch", (doc) => { doc.adapter_manifest_digest = "e".repeat(64); }],
+      ];
+      for (const [label, mutate] of gateNegCases) {
+        const runCopyDir = makeRunCopy(label, mutate);
+        const outPath = path.join(tmp, `prov-gate-neg-out-${label}.json`);
+        const res = runCli([
+          "apply-eval-gate",
+          "--registry",
+          gateNegRegistry,
+          "--run",
+          runCopyDir,
+          "--report",
+          reportA.path,
+          "--gate",
+          inputs.gatePass,
+          "--out",
+          outPath,
+        ]);
+        if (res.status !== 1 || !String(res.stderr).includes("ADAPTER_MANIFEST_INVALID")) {
+          fail(
+            `apply-eval-gate ${label} 应退出码 1 且 stderr 含 ADAPTER_MANIFEST_INVALID，实际 rc=${res.status} stderr=${String(res.stderr).slice(0, 300)}`,
+          );
+        }
+        if (existsSync(outPath)) fail(`apply-eval-gate ${label} 被拒不应写 gate 输出`);
+        if (readdirSync(path.join(gateNegRegistry, "adapters")).sort().join(",") !== adaptersBefore) {
+          fail(`apply-eval-gate ${label} 不应新增 adapter record`);
+        }
+        if (readFileSync(path.join(gateNegRegistry, "active.json"), "utf8") !== activeBefore) {
+          fail(`apply-eval-gate ${label} 不应移动 active`);
+        }
+        if (readFileSync(path.join(gateNegRegistry, "audit.jsonl"), "utf8") !== auditBefore) {
+          fail(`apply-eval-gate ${label} 不应追加审计事件`);
+        }
+      }
+      return `registry 5 条审计（seq 1..5）：fresh blocked 不写 adapter/active → A registered（record 含 base_model/base_model_revision/adapter_format/adapter_manifest_digest/tokenizer/tokenizer_revision/peft_config）→ B low 被阻止 rollback_basis/preserved_active 带 A 四字段 → B good 晋升 active 带 B 四字段 → rollback 回 A 带 A 四字段；adapter-status valid=true 且 active/adapters[] 带四字段；validate-adapter-registry valid=true/failed_checks=[]/adapter_count=2/audit_count=5；11 类篡改：record 四字段缺失报 adapter_provenance_present:<id>、改 manifest digest 报 adapter_manifest_digest_matches:<id>、改 manifest 文件摘要同时报两项、改 weights.bin 摘要报 adapter_files_digest_matches:<id>、改 active 四字段任一报 active_provenance_matches（validate 与 adapter-status 同失败集）；4 类 run provenance 缺失/不一致 → apply-eval-gate ADAPTER_MANIFEST_INVALID 且不新增 record/不动 active/不追加审计`;
+    });
+  },
+
+  "us-ability-training-adapter-consumption.acc-ability-training-adapter-consumption-1": () => {
+    return withTmp((tmp) => {
+      const inputs = writeLoopInputs(tmp);
+      const a = setupLoop(tmp, 42, "42");
+      const b = setupLoop(tmp, 43, "43");
+      const reportA = buildLoopReport(tmp, a.runDir, inputs.evalSet, inputs.resultsGood, "report-a-good.json");
+      const reportB = buildLoopReport(tmp, b.runDir, inputs.evalSet, inputs.resultsGood, "report-b-good.json");
+      const registry = path.join(tmp, "registry");
+      const adapterA = a.run.adapter.adapter_id;
+      const adapterB = b.run.adapter.adapter_id;
+      if (adapterA === adapterB) fail("A/B adapter_id 应不同");
+
+      const regA = applyLoopGate(tmp, registry, a.runDir, reportA.path, inputs.gatePass, "01-register-a.json", 0);
+      if (
+        regA.payload.passed !== true ||
+        regA.payload.applied !== true ||
+        regA.payload.active?.adapter_id !== adapterA
+      ) {
+        fail(`首次通过应登记 A 为 active：${JSON.stringify(regA.payload.active)}`);
+      }
+      const recordA = readJson(path.join(registry, "adapters", `${adapterA}.json`));
+      if (recordA.adapter_dir !== a.run.adapter_dir || recordA.adapter_dir !== realpathSync(a.adapterDir)) {
+        fail(`record.adapter_dir 应等于规范化 run.adapter_dir：${recordA.adapter_dir} vs ${a.run.adapter_dir}`);
+      }
+      if (recordA.run_dir !== realpathSync(a.runDir)) {
+        fail(`record.run_dir 应为 --run 规范化绝对目录：${recordA.run_dir} vs ${realpathSync(a.runDir)}`);
+      }
+      if (recordA.adapter_manifest_digest !== a.run.adapter_manifest_digest) {
+        fail("record.adapter_manifest_digest 应与 run 一致");
+      }
+      for (const field of [
+        "adapter_id",
+        "adapter_digest",
+        "run_id",
+        "job_id",
+        "package",
+        "config_hash",
+        "seed",
+        "base_model",
+        "base_model_revision",
+        "tokenizer",
+        "tokenizer_revision",
+        "adapter_format",
+        "peft_config",
+        "adapter_manifest_digest",
+        "eval_report_id",
+        "eval_report_digest",
+        "gate_id",
+        "gate_passed",
+        "adapter_files",
+        "policy",
+      ]) {
+        if (!(field in recordA)) fail(`adapter record 缺少既有字段 ${field}`);
+      }
+      const statusA = cliJson(["adapter-status", "--registry", registry], 0);
+      if (statusA.valid !== true) fail("登记 A 后 adapter-status 应 valid=true");
+
+      const outDir = path.join(tmp, "out");
+      const outA = path.join(outDir, "active-a.json");
+      const resolveA = expectCli(
+        ["resolve-active-adapter", "--registry", registry, "--out", outA],
+        0,
+        "resolve-active-adapter A",
+      );
+      const docA = readJson(outA);
+      const expectedKeys = [
+        "schema",
+        "adapter_id",
+        "adapter_digest",
+        "run_id",
+        "adapter_dir",
+        "base_model",
+        "base_model_revision",
+        "tokenizer",
+        "tokenizer_revision",
+        "adapter_format",
+        "peft_config",
+        "adapter_manifest_digest",
+        "verified_files_digest",
+      ].sort();
+      if (JSON.stringify(Object.keys(docA).sort()) !== JSON.stringify(expectedKeys)) {
+        fail(`active_adapter.json 顶层键应恰为 13 键：${JSON.stringify(Object.keys(docA))}`);
+      }
+      if (docA.schema !== "bench-observation-active-adapter.v1") {
+        fail(`active_adapter schema 不符：${docA.schema}`);
+      }
+      if (
+        docA.adapter_id !== adapterA ||
+        docA.adapter_id !== recordA.adapter_id ||
+        docA.adapter_digest !== recordA.adapter_digest ||
+        docA.adapter_digest !== a.run.adapter.adapter_digest ||
+        docA.run_id !== recordA.run_id ||
+        docA.run_id !== a.run.run_id ||
+        docA.adapter_dir !== recordA.adapter_dir ||
+        docA.base_model !== recordA.base_model ||
+        docA.base_model_revision !== recordA.base_model_revision ||
+        docA.tokenizer !== recordA.tokenizer ||
+        docA.tokenizer_revision !== recordA.tokenizer_revision ||
+        docA.adapter_format !== recordA.adapter_format ||
+        JSON.stringify(docA.peft_config) !== JSON.stringify(recordA.peft_config) ||
+        docA.adapter_manifest_digest !== recordA.adapter_manifest_digest ||
+        docA.adapter_manifest_digest !== a.run.adapter_manifest_digest
+      ) {
+        fail(`A 解析字段与 record/run 不一致：${JSON.stringify(docA)}`);
+      }
+      if (docA.tokenizer !== null || docA.tokenizer_revision !== null || docA.peft_config !== null) {
+        fail("A 的 nullable provenance 字段应原样输出 null");
+      }
+      const adapterTreeA = snapshotTree(a.adapterDir);
+      const filesDigestA = sha256Hex(Buffer.from(JSON.stringify(canonicalJson(adapterTreeA)), "utf8"));
+      if (
+        docA.verified_files_digest !== docA.adapter_digest ||
+        docA.verified_files_digest !== filesDigestA
+      ) {
+        fail(
+          `verified_files_digest 应等于 adapter_digest 与 JS 重算 files digest：${docA.verified_files_digest} vs ${docA.adapter_digest} vs ${filesDigestA}`,
+        );
+      }
+      const manifestShaA = sha256Hex(readFileSync(path.join(a.adapterDir, "adapter_manifest.json")));
+      if (docA.adapter_manifest_digest !== manifestShaA) {
+        fail("adapter_manifest_digest 应为 adapter_manifest.json 原始字节 sha256");
+      }
+      const textA = readFileSync(outA, "utf8");
+      if (textA !== `${JSON.stringify(JSON.parse(textA), null, 2)}\n`) {
+        fail("active_adapter.json 应为 indent=2、键排序、尾换行的确定序列化");
+      }
+      if (resolveA.stdout !== textA) fail("resolve-active-adapter stdout 应与 --out 文件逐字节一致");
+
+      const outA2 = path.join(outDir, "active-a2.json");
+      expectCli(["resolve-active-adapter", "--registry", registry, "--out", outA2], 0, "resolve A again");
+      if (!readFileSync(outA2).equals(readFileSync(outA))) {
+        fail("同一 active 重复解析输出字节应一致");
+      }
+      expectCli(["resolve-active-adapter", "--registry", registry, "--out", outA], 0, "resolve A overwrite");
+      if (!readFileSync(outA).equals(readFileSync(outA2))) {
+        fail("覆盖写同一 active 输出字节应一致");
+      }
+
+      const fpRoots = [
+        ["registry", registry],
+        ["adapter-a", a.adapterDir],
+        ["adapter-b", b.adapterDir],
+      ];
+      const fingerprintBefore = fingerprintTree(fpRoots);
+      const treeBefore = snapshotTree(tmp);
+      const outRo = path.join(outDir, "active-ro.json");
+      expectCli(["resolve-active-adapter", "--registry", registry, "--out", outRo], 0, "resolve readonly");
+      if (JSON.stringify(fingerprintTree(fpRoots)) !== JSON.stringify(fingerprintBefore)) {
+        fail("解析不应修改 registry 或 adapter 目录任何文件");
+      }
+      const diff = snapshotDiff(treeBefore, snapshotTree(tmp));
+      if (
+        JSON.stringify(diff.added) !== JSON.stringify(["out/active-ro.json"]) ||
+        diff.changed.length !== 0 ||
+        diff.removed.length !== 0
+      ) {
+        fail(`解析成功只应新增 --out 文件：${JSON.stringify(diff)}`);
+      }
+
+      const regB = applyLoopGate(tmp, registry, b.runDir, reportB.path, inputs.gatePass, "02-promote-b.json", 0);
+      if (
+        regB.payload.active?.adapter_id !== adapterB ||
+        regB.payload.active?.previous_adapter_id !== adapterA
+      ) {
+        fail("晋升 B 后 active 应切到 B 且 previous_adapter_id=A");
+      }
+      const outB = path.join(outDir, "active-b.json");
+      expectCli(["resolve-active-adapter", "--registry", registry, "--out", outB], 0, "resolve B");
+      const docB = readJson(outB);
+      if (
+        docB.adapter_id !== adapterB ||
+        docB.adapter_digest !== b.run.adapter.adapter_digest ||
+        docB.verified_files_digest !== b.run.adapter.adapter_digest
+      ) {
+        fail(`晋升 B 后解析应得 B：${JSON.stringify({ adapter_id: docB.adapter_id })}`);
+      }
+      if (readFileSync(outB).equals(readFileSync(outA))) fail("B 的输出字节应与 A 不同");
+
+      const rollback = cliJson(["rollback-adapter", "--registry", registry, "--reason", "probe-rollback"], 0);
+      if (
+        rollback.active?.adapter_id !== adapterA ||
+        rollback.audit_event?.event !== "adapter_rolled_back"
+      ) {
+        fail("rollback 应回到 A 并追加 adapter_rolled_back 审计");
+      }
+      const outAAgain = path.join(outDir, "active-a-again.json");
+      expectCli(
+        ["resolve-active-adapter", "--registry", registry, "--out", outAAgain],
+        0,
+        "resolve A after rollback",
+      );
+      if (!readFileSync(outAAgain).equals(readFileSync(outA))) {
+        fail("rollback 回 A 后解析输出应与初次 A 逐字节一致");
+      }
+
+      const emptyRegistry = path.join(tmp, "empty-registry");
+      const emptyOut = path.join(tmp, "never", "active.json");
+      const noActive = runCli(["resolve-active-adapter", "--registry", emptyRegistry, "--out", emptyOut]);
+      if (
+        noActive.status !== 1 ||
+        !String(noActive.stderr).includes("NO_ACTIVE_ADAPTER") ||
+        noActive.stdout !== "" ||
+        existsSync(emptyOut) ||
+        existsSync(path.dirname(emptyOut))
+      ) {
+        fail(
+          `无 active 指针应 NO_ACTIVE_ADAPTER 且不写 --out/不建父目录：rc=${noActive.status} stderr=${String(noActive.stderr).slice(0, 200)}`,
+        );
+      }
+
+      return `A 登记 record 含 adapter_dir=${realpathSync(a.adapterDir)} 与 run_dir=${realpathSync(a.runDir)} 及既有包/报告/provenance 字段；active=A→晋升 B→rollback A 三次解析均输出 schema=bench-observation-active-adapter.v1 的 13 键 active_adapter.json、字段与 record/run/manifest 一致、verified_files_digest=${docA.verified_files_digest.slice(0, 12)}…==adapter_digest 且等于 JS 重算 files digest；A→B→A 即时切换、两次 A 逐字节一致；解析只读（registry/adapter 指纹不变、只新增 --out）；空 registry 报 NO_ACTIVE_ADAPTER 且不产 out`;
+    });
+  },
+
+  "us-ability-training-adapter-consumption.acc-ability-training-adapter-consumption-2": () => {
+    return withTmp((tmp) => {
+      const inputs = writeLoopInputs(tmp);
+      const a = setupLoop(tmp, 42, "42");
+      const b = setupLoop(tmp, 43, "43");
+      const reportA = buildLoopReport(tmp, a.runDir, inputs.evalSet, inputs.resultsGood, "report-a-good.json");
+      const reportB = buildLoopReport(tmp, b.runDir, inputs.evalSet, inputs.resultsGood, "report-b-good.json");
+      const registry = path.join(tmp, "registry");
+      const adapterA = a.run.adapter.adapter_id;
+      const adapterB = b.run.adapter.adapter_id;
+
+      applyLoopGate(tmp, registry, a.runDir, reportA.path, inputs.gatePass, "01-register-a.json", 0);
+      applyLoopGate(tmp, registry, b.runDir, reportB.path, inputs.gatePass, "02-promote-b.json", 0);
+      const setupRollback = cliJson(["rollback-adapter", "--registry", registry, "--reason", "probe-setup"], 0);
+      if (setupRollback.active?.adapter_id !== adapterA) {
+        fail("预置状态应 rollback 回 A（previous=B）");
+      }
+
+      const recordAFile = path.join(registry, "adapters", `${adapterA}.json`);
+      const runAFile = path.join(a.runDir, "training_run.json");
+      const activeFile = path.join(registry, "active.json");
+      const guardDir = path.join(tmp, "guards");
+      mkdirSync(guardDir, { recursive: true });
+      const guardOut = path.join(guardDir, "active-guard.json");
+      writeFileSync(guardOut, '{"guard":"keep-bytes"}\n', "utf8");
+      const guardBytes = readFileSync(guardOut);
+      const freshOut = path.join(tmp, "fresh-out", "nested", "active.json");
+      const writeJson = (file, value) => writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+
+      const expectReject = (code, label) => {
+        const treeBefore = snapshotTree(tmp);
+        const fpRoots = [
+          ["registry", registry],
+          ["adapter-a", a.adapterDir],
+        ];
+        const fingerprintBefore = fingerprintTree(fpRoots);
+        for (const outPath of [guardOut, freshOut]) {
+          const result = runCli(["resolve-active-adapter", "--registry", registry, "--out", outPath]);
+          if (result.status !== 1) {
+            fail(`${label} 应 exit 1，实际 ${result.status}: ${String(result.stderr).slice(0, 200)}`);
+          }
+          if (!String(result.stderr).includes(code)) {
+            fail(`${label} stderr 应含 ${code}，实际 ${String(result.stderr).slice(0, 200)}`);
+          }
+          if (result.stdout !== "" || String(result.stdout).includes("bench-observation-active-adapter.v1")) {
+            fail(`${label} 失败时 stdout 不应输出解析文档`);
+          }
+        }
+        if (!readFileSync(guardOut).equals(guardBytes)) fail(`${label} 不应覆盖已存在的 --out`);
+        if (existsSync(freshOut) || existsSync(path.dirname(freshOut))) {
+          fail(`${label} 不应写出 --out 或创建其父目录`);
+        }
+        if (JSON.stringify(fingerprintTree(fpRoots)) !== JSON.stringify(fingerprintBefore)) {
+          fail(`${label} 不应修改 registry 或 adapter 文件指纹`);
+        }
+        const diff = snapshotDiff(treeBefore, snapshotTree(tmp));
+        if (diff.added.length || diff.changed.length || diff.removed.length) {
+          fail(`${label} 失败前后整树不应有变化：${JSON.stringify(diff)}`);
+        }
+        if (readJson(activeFile).adapter_id !== adapterA) fail(`${label} 不应改动 active 指针`);
+      };
+
+      const weightsPath = path.join(a.adapterDir, "weights.bin");
+      const weightsBytes = readFileSync(weightsPath);
+      const manifestPath = path.join(a.adapterDir, "adapter_manifest.json");
+      const manifestBytes = readFileSync(manifestPath);
+
+      unlinkSync(weightsPath);
+      expectReject("ACTIVE_ADAPTER_MISSING", "missing weights.bin");
+      writeFileSync(weightsPath, weightsBytes);
+      unlinkSync(manifestPath);
+      expectReject("ACTIVE_ADAPTER_MISSING", "missing adapter_manifest.json");
+      writeFileSync(manifestPath, manifestBytes);
+
+      writeFileSync(weightsPath, Buffer.concat([weightsBytes, Buffer.from("tampered")]));
+      expectReject("ACTIVE_ADAPTER_MUTATED", "weights content drift");
+      writeFileSync(weightsPath, weightsBytes);
+      const extraPath = path.join(a.adapterDir, "extra.bin");
+      writeFileSync(extraPath, "unrecorded", "utf8");
+      expectReject("ACTIVE_ADAPTER_MUTATED", "unrecorded file");
+      unlinkSync(extraPath);
+      writeFileSync(manifestPath, Buffer.concat([manifestBytes, Buffer.from(" ")]));
+      expectReject("ACTIVE_ADAPTER_MUTATED", "manifest bytes drift");
+      writeFileSync(manifestPath, manifestBytes);
+
+      const recordBytes = readFileSync(recordAFile);
+      const recordA = JSON.parse(recordBytes.toString("utf8"));
+      writeJson(recordAFile, { ...recordA, base_model: "other/base-model" });
+      expectReject("ACTIVE_ADAPTER_PROVENANCE_MISMATCH", "record base_model mismatch");
+      writeFileSync(recordAFile, recordBytes);
+
+      const aliasDir = path.join(tmp, "adapter-a-alias");
+      cpSync(a.adapterDir, aliasDir, { recursive: true });
+      writeJson(recordAFile, { ...recordA, adapter_dir: realpathSync(aliasDir) });
+      expectReject("ACTIVE_ADAPTER_PROVENANCE_MISMATCH", "record adapter_dir vs run mismatch");
+      writeFileSync(recordAFile, recordBytes);
+
+      const runBytes = readFileSync(runAFile);
+      const runDoc = JSON.parse(runBytes.toString("utf8"));
+      writeJson(runAFile, {
+        ...runDoc,
+        adapter_provenance: { ...runDoc.adapter_provenance, base_model: "other/base-model" },
+      });
+      expectReject("ACTIVE_ADAPTER_PROVENANCE_MISMATCH", "run adapter_provenance mismatch");
+      writeFileSync(runAFile, runBytes);
+
+      const activeBytes = readFileSync(activeFile);
+      const activeDoc = JSON.parse(activeBytes.toString("utf8"));
+      writeJson(activeFile, { ...activeDoc, base_model: "other/base-model" });
+      expectReject("ACTIVE_ADAPTER_PROVENANCE_MISMATCH", "active base_model mismatch");
+      writeFileSync(activeFile, activeBytes);
+
+      writeFileSync(weightsPath, Buffer.concat([weightsBytes, Buffer.from("tampered")]));
+      const stillBroken = runCli([
+        "resolve-active-adapter",
+        "--registry",
+        registry,
+        "--out",
+        path.join(tmp, "recovered-out", "should-not-exist.json"),
+      ]);
+      if (stillBroken.status !== 1 || !String(stillBroken.stderr).includes("ACTIVE_ADAPTER_MUTATED")) {
+        fail("保留 A 篡改时解析应继续 ACTIVE_ADAPTER_MUTATED");
+      }
+      if (readJson(activeFile).adapter_id !== adapterA) fail("解析失败不应改动 active 指针");
+
+      const rollbackToB = cliJson(["rollback-adapter", "--registry", registry, "--to", adapterB], 0);
+      if (rollbackToB.active?.adapter_id !== adapterB) fail("显式 rollback --to B 应切到 B");
+      const recoveredOut = path.join(tmp, "recovered-out", "active-b.json");
+      const recovered = expectCli(
+        ["resolve-active-adapter", "--registry", registry, "--out", recoveredOut],
+        0,
+        "resolve recovered B",
+      );
+      const docRecovered = readJson(recoveredOut);
+      if (
+        docRecovered.adapter_id !== adapterB ||
+        docRecovered.adapter_digest !== b.run.adapter.adapter_digest ||
+        docRecovered.verified_files_digest !== b.run.adapter.adapter_digest
+      ) {
+        fail(`rollback 到 B 后解析应恢复成功并输出 B：${JSON.stringify(docRecovered)}`);
+      }
+      if (recovered.stdout !== readFileSync(recoveredOut, "utf8")) {
+        fail("恢复解析 stdout 应与 --out 一致");
+      }
+
+      return `缺 weights.bin/adapter_manifest.json → ACTIVE_ADAPTER_MISSING；改权重内容/新增 extra.bin/篡改 manifest 字节 → ACTIVE_ADAPTER_MUTATED；改 record base_model/record adapter_dir/run provenance/active base_model → ACTIVE_ADAPTER_PROVENANCE_MISMATCH；全部反例均 exit 1、--out 守卫字节不变/新 out 未创建、active 指针不变、registry active/audit 与 adapter 文件指纹及整树零变化；保留 A 篡改后显式 rollback --to B → 解析恢复成功输出 B（verified_files_digest=${docRecovered.verified_files_digest.slice(0, 12)}…）`;
     });
   },
 };
