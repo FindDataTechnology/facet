@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { scanRepoGaps } from "../../lib/goal-loop-scanner.js";
 import { facetHarnessName } from "../../lib/harness-alias.js";
 import { resolveSlotTarget, resolveSprintCapacityLimit } from "../../lib/tide-concurrency.js";
-import { DEFAULT_DEV_MODE_ID, listDevModes, loadDevModeSnapshot, summarizeDevMode } from "../../lib/development-modes.js";
+import { listDevModes, loadDevModeSnapshot, resolveDevModeSelection, summarizeDevMode } from "../../lib/development-modes.js";
 import { recommendDevModes } from "../../lib/development-mode-recommend.js";
 import { loadModeHistory, loadModeHistoryRecords } from "../../lib/development-mode-stats.js";
 import {
@@ -53,11 +53,35 @@ import { buildJudgeContext, judgeConfigOf, runJudgeGate, runJudgeGateAsync } fro
 import { pruneDoubaoAcpLocalStorage } from "./doubao-storage.mjs";
 import { quotaContinueConfig } from "../../scripts/lib/quota-continue.mjs";
 import { resolvePacketConditions } from "../../lib/development-conditions.js";
-import { resolveCentralVerify, runCentralVerify } from "../../lib/sprint-central-verify.js";
 import { recordStageOverride } from "../../lib/development-stage-overrides.js";
 import { migratePacketDocuments } from "../../lib/development-document-upgrade.js";
 import { acquireGlobalSlot, resolveDispatchDir as resolveSlotDispatchDir, withLandLock } from "../../lib/tide-slot-pool.js";
 import { readWorkstream, claimCandidates } from "../../lib/tide-workstreams.js";
+import { resolveGovernance } from "../../lib/workflow-templates.js";
+import {
+  transitionPacketWorkflow,
+  transitionStageWorkflow,
+  stageCompletionEvidence,
+  evaluatePreflight,
+} from "../../lib/tide-workflow-state.js";
+import {
+  acquireLease,
+  releaseLease,
+  markLeaseTerminal,
+  sweepOrphanLeases,
+  leaseSweepSummary,
+} from "../../lib/tide-worktree-lease.js";
+import {
+  runLocalCi,
+  runGithubActionsCi,
+  appendCiRun,
+  recordReleaseApproval,
+  evaluateReleaseGate,
+  summarizeReleaseState,
+  integrationHeadSha,
+  integrationWorktreeDir,
+} from "../../lib/tide-ci-release.js";
+import { resolveCentralVerify, runCentralVerify } from "../../lib/sprint-central-verify.js";
 import {
   buildSprintPlan,
   resolveSprintName,
@@ -79,7 +103,7 @@ import {
   failureInfoOfPacket,
 } from "../../lib/facet-sprint.js";
 
-const BOOLEAN_FLAGS = new Set(["json", "help", "dry-run", "include-changes", "include-planned", "retry-failed", "force", "no-blueprints", "no-changes", "auto-integrate", "no-auto-integrate", "auto-land", "no-auto-land", "no-push", "revoke", "no-history", "all-sprints", "clear", "write", "fill"]);
+const BOOLEAN_FLAGS = new Set(["json", "help", "dry-run", "include-changes", "include-planned", "retry-failed", "force", "no-blueprints", "no-changes", "auto-integrate", "no-auto-integrate", "auto-land", "no-auto-land", "no-push", "revoke", "no-history", "all-sprints", "clear", "write", "fill", "approve", "reset", "observe", "land", "all"]);
 // Candidate ids already covered by a prior/active sprint in these states are
 // not planned again automatically. `interrupted` is intentionally absent: a
 // quota/timeout-interrupted packet is retried by a fresh packet in the next
@@ -93,17 +117,68 @@ const PLANNED_REPLAN_FAILURE_STATUSES = new Set(["merge_conflict", "verify_faile
 const INTEGRATION_ATTENTION_STATUSES = new Set(["merge_conflict", "verify_failed"]);
 const NOISE_PATHS = new Set([".facet-chat-session.json", ".facet-acp-sessions.json"]);
 
+function governanceOfSprint(sprint, env = process.env) {
+  const existing = sprint?.modeSnapshot?.governance ?? sprint?.modePlugin?.governance ?? null;
+  if (existing && existing.schema && existing.invariants) return existing;
+  const strategy = sprint?.modeSnapshot?.orchestration?.strategy ?? sprint?.modePlugin?.orchestration?.strategy ?? "batch";
+  const resolved = resolveGovernance({ governance: existing ?? null, strategy, repoRoot: sprint?.repoRoot ?? null, env, modeId: sprint?.mode ?? null });
+  return resolved.ok ? resolved.governance : null;
+}
+
+function dispatchDirOf(sprint, env = process.env) {
+  return sprint?.dispatchDir || resolveSlotDispatchDir(env);
+}
+
+function runIdOf(sprint) {
+  return sprint?.runId || sprint?.sprintId || "sprint";
+}
+
+function ensureWorktreeLease({ sprint, env = process.env, worktree, packetId = null, kind = "packet", branch = null, metadata = null }) {
+  const governance = governanceOfSprint(sprint, env);
+  const dispatchDir = dispatchDirOf(sprint, env);
+  const lease = acquireLease({
+    dispatchDir,
+    repoRoot: sprint.repoRoot,
+    worktree,
+    branch,
+    runId: runIdOf(sprint),
+    workstreamId: sprint.workstreamId ?? null,
+    packetId,
+    kind,
+    ownerPid: process.pid,
+    maxPerRun: governance?.worktree?.maxPerRun ?? null,
+    env,
+    metadata,
+  });
+  return { lease, dispatchDir };
+}
+
+function releasePacketLease({ sprint = null, packet = null, env = process.env, markTerminal = false } = {}) {
+  const dispatchDir = packet?.leaseStoreDir || sprint?.dispatchDir || resolveSlotDispatchDir(env);
+  const leaseId = packet?.worktreeLeaseId || null;
+  const worktree = packet?.worktree || null;
+  try {
+    if (markTerminal) markLeaseTerminal({ dispatchDir, leaseId, worktree, packetId: packet?.id ?? null, runId: sprint ? runIdOf(sprint) : null });
+    releaseLease({ dispatchDir, leaseId, worktree, packetId: packet?.id ?? null, runId: sprint ? runIdOf(sprint) : null });
+    if (packet) packet.worktreeLeaseReleasedAt = Date.now();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const USAGE = [
   "facet mode recommend [--goal \"...\"] [--repo .] [--sprint-dir dir] [--no-history] [--json]",
   "facet sprint plan --repo . [--mode fast-sprint|recommend|none] [--goal \"...\"] [--limit 18] [--capacity 18] [--blueprint name] [--domain d] [--include-changes] [--include-planned] [--retry-failed] [--id id] [--name label] [--dir dir] [--out sprint.json]",
   "facet sprint list [--dir dir]",
   "facet sprint show --id sprintId [--dir dir]",
-  "facet sprint run --id sprintId [--capacity 1..TIDE_SLOT_TARGET] [--harness doubao-acp] [--only pkt-001,pkt-002] [--force] [--auto-integrate] [--auto-land] [--land-remote gitee] [--verify-command '...'] [--timeout-ms 1800000] [--dir dir]",
-  "facet sprint loop [--repo .] [--mode fast-sprint|recommend|none] [--limit 200] [--capacity 18] [--harness doubao-acp] [--id id] [--name label] [--include-changes] [--include-planned] [--retry-failed] [--no-auto-integrate] [--no-auto-land] [--land-remote gitee] [--verify-command '...'] [--dir dir]",
+  "facet sprint run --id sprintId [--capacity 1..TIDE_SLOT_TARGET] [--harness doubao-acp] [--only pkt-001,pkt-002] [--force] [--auto-integrate] [--packet-verify-command '...'] [--verify-command '...'] [--timeout-ms 1800000] [--dir dir]",
+  "facet sprint loop [--repo .] [--mode fast-sprint|recommend|none] [--limit 200] [--capacity 18] [--harness doubao-acp] [--id id] [--name label] [--include-changes] [--include-planned] [--retry-failed] [--no-auto-integrate] [--verify-command '...'] [--dir dir]",
   "facet sprint status --id sprintId [--dir dir]",
-  "facet sprint recover --id sprintId [--dir dir]",
+  "facet sprint recover --id sprintId [--reset] [--dir dir]",
   "facet sprint cleanup --id sprintId [--dir dir]",
   "facet sprint cleanup --all-sprints [--dir dir]",
+  "facet sprint worktree sweep [--json]",
   "facet sprint approve --id sprintId --packet pkt-001 --gate <gateId> [--by who] [--note text] [--revoke] [--dir dir]",
   "facet sprint owner --id sprintId --packet pkt-001 --action <claim|assign|takeover|release> [--to who] [--by who] [--note text] [--dir dir]",
   "facet sprint reopen --id sprintId --packet pkt-001 --stage <stageId> [--by who] [--note text] [--force] [--dir dir]",
@@ -114,7 +189,9 @@ const USAGE = [
   "facet sprint notify --id sprintId --packet pkt-001 --event <packet_blocked|packet_failed|verify_failed|packet_ready|packet_integrated> [--dir dir]",
   "facet sprint judge --id sprintId --packet pkt-001 --gate <gateId> [--command '...' | --harness doubao] [--rubric text] [--timeout-ms 600000] [--dir dir]",
   "facet sprint integrate --id sprintId [--verify-command '...'] [--only pkt-001,pkt-002] [--dir dir]",
-  "facet sprint land --id sprintId [--remote gitee] [--verify-command '...'] [--dir dir]",
+  "facet sprint ci --id sprintId [--provider github-actions|local] [--workflow file] [--remote origin] [--verify-command '...'] [--dir dir]",
+  "facet sprint release --id sprintId --approve --by <name> [--note text] [--check] [--land] [--remote gitee] [--dir dir]",
+  "facet sprint land --id sprintId [--remote gitee] [--dir dir]   # requires passed batch CI + recorded release approval",
 ];
 
 function parseSprintArgs(argv) {
@@ -249,35 +326,6 @@ function storeOpts(flags) { return { dir: flags.dir ? path.resolve(flags.dir) : 
 
 function hasUnlandedIntegratedPackets(sprint) {
   return (sprint?.packets ?? []).some((p) => p?.status === "integrated" && !p.landedAt && !p.landedSha);
-}
-
-function countUnlandedIntegratedPackets(sprint) {
-  return (sprint?.packets ?? []).filter((p) => p?.status === "integrated" && !p.landedAt && !p.landedSha).length;
-}
-
-// After a failed landing/verification, only retry automatically when a packet
-// integrated AFTER that failure arrived (new work to verify). Without this a
-// red central CI would be re-run on every supervisor poll. Manual `sprint land`
-// (or dispatching new packets) is the explicit retry path.
-function hasNewUnlandedSinceLandFailure(sprint) {
-  const lastFailAt = Number(sprint?.integration?.lastLandAttemptAt) || 0;
-  if (!sprint?.integration?.lastLandError) return true;
-  return (sprint?.packets ?? []).some((p) => p?.status === "integrated" && !p.landedAt && !p.landedSha && (Number(p.integratedAt) || 0) > lastFailAt);
-}
-
-function recordCentralVerification(sprint, record) {
-  const existing = Array.isArray(sprint?.integration?.verifications) ? sprint.integration.verifications : [];
-  sprint.integration = {
-    ...(sprint.integration ?? {}),
-    verifications: [...existing, record].slice(-50),
-    updatedAt: Date.now(),
-  };
-  return sprint.integration;
-}
-
-function safeSprintPathSegment(value, fallback = "sprint") {
-  const cleaned = String(value ?? "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
-  return cleaned || fallback;
 }
 
 function packetRows(packets = []) {
@@ -464,11 +512,14 @@ function planCandidatePolicy(records, sprintId, { env = process.env, repoRoot = 
 function resolveModeForPlan(flags, repo, { env = process.env, sprintId = null } = {}) {
   if (flags._modeSnapshot) return { snapshot: flags._modeSnapshot, recommendation: null, experiment: null };
   const explicit = flags.mode === undefined ? "" : String(flags.mode).trim();
-  if (explicit === "none") return { snapshot: null, recommendation: null, experiment: null };
-  let id = explicit || DEFAULT_DEV_MODE_ID;
+  if (explicit === "none") return { snapshot: null, recommendation: null, experiment: null, selection: { source: "explicit-none", id: null } };
+  const selection = resolveDevModeSelection({ explicit, repoRoot: repo, env });
+  if (selection.source === "explicit-none") return { snapshot: null, recommendation: null, experiment: null, selection };
+  let id = selection.id;
   let recommendation = null;
   let experiment = null;
-  if (explicit === "recommend" || explicit === "auto") {
+  if (explicit === "recommend" || explicit === "auto" || selection.source === "auto") {
+    recommendation = null;
     const expFile = flags["experiments-file"]
       ? path.resolve(String(flags["experiments-file"]))
       : defaultExperimentsFile(env);
@@ -499,10 +550,14 @@ function resolveModeForPlan(flags, repo, { env = process.env, sprintId = null } 
       id = picked.recommended.id;
     }
   }
+  if (!id) return { snapshot: null, recommendation, experiment, selection };
   try {
-    return { snapshot: loadDevModeSnapshot(id, { repoRoot: repo }), recommendation, experiment };
+    const snapshot = loadDevModeSnapshot(id, { repoRoot: repo, env });
+    return { snapshot, recommendation, experiment, selection: { ...selection, id, resolvedId: snapshot.id } };
   } catch (err) {
-    if (!explicit && err?.code === "DEV_MODE_NOT_FOUND") return { snapshot: null, recommendation, experiment };
+    if (!explicit && selection.source !== "explicit" && err?.code === "DEV_MODE_NOT_FOUND") {
+      return { snapshot: null, recommendation, experiment, selection };
+    }
     throw err;
   }
 }
@@ -677,6 +732,8 @@ function runShow({ flags }) {
     scanStats: record.scanStats,
     worktreeRoot: record.worktreeRoot,
     integration: record.integration ?? null,
+    release: summarizeReleaseState(record, governanceOfSprint(record, process.env)),
+    packetLeases: record.integrationLease ?? null,
     packets: record.packets,
   };
 }
@@ -775,6 +832,7 @@ function removePacketWorktree({ sprint, packet }) {
   if (!path.resolve(wt).startsWith(path.join(root, "workbenches") + path.sep)) return false;
   if (!fs.existsSync(wt)) {
     packet.worktreeRemovedAt = packet.worktreeRemovedAt || Date.now();
+    releasePacketLease({ sprint, packet: { ...packet, worktree: wt }, markTerminal: true });
     return false;
   }
   const r = spawnSync("git", ["-C", sprint.repoRoot, "worktree", "remove", "--force", wt], { encoding: "utf8", timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
@@ -783,6 +841,7 @@ function removePacketWorktree({ sprint, packet }) {
     tryGit(sprint.repoRoot, ["worktree", "prune"], { timeout: 30000 });
   }
   packet.worktreeRemovedAt = Date.now();
+  releasePacketLease({ sprint, packet: { ...packet, worktree: wt }, markTerminal: true });
   return true;
 }
 
@@ -972,11 +1031,17 @@ function commitPacketWorktree({ sprint, packet }) {
 async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, persist, facetScript, isCircuitOpen = null, verifyCommand = null }) {
   const env = deps.env ?? process.env;
   const modeMethod = sprint.modeSnapshot?.method ?? sprint.modePlugin?.method ?? null;
+  const governance = governanceOfSprint(sprint, env);
   const serialStages = isSerialStageExecution(modeMethod) ? modeMethod.stages : null;
-  const resumingInterrupted = packet.status === "interrupted";
+  const resumingInterrupted = packet.status === "interrupted" || packet.status === "verify_failed" || packet.status === "failed";
   const initialStageIndex = serialStages ? stageIndexForPacket(packet, modeMethod) : 0;
   const sleepFn = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-  packet.status = "running";
+  try {
+    transitionPacketWorkflow(packet, "running", { actor: "runner", reason: "packet session started", evidence: { attempt: (packet.attempts ?? 0) + 1, sessionId: packet.sessionId ?? null } });
+  } catch {
+    packet.status = "running";
+    packet.workflowState = "running";
+  }
   packet.attempts = (packet.attempts ?? 0) + 1;
   packet.startedAt = Date.now();
   packet.finishedAt = null;
@@ -991,7 +1056,8 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
   persist();
 
   const requeueSystemic = (errText, kind = "systemic_acp_failure") => {
-    packet.status = "queued";
+    packet.lastError = `${kind}: ${String(errText ?? "").trim().slice(-280)}`;
+    try { transitionPacketWorkflow(packet, "queued", { actor: "runner", reason: "systemic ACP failure requeue", evidence: { reason: kind } }); } catch { packet.status = "queued"; packet.workflowState = "queued"; }
     packet.attempts = 0;
     packet.sessionId = null;
     packet.lastError = `${kind}: ${String(errText ?? "").trim().slice(-280)}`;
@@ -1035,7 +1101,29 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
     const root = sprint.worktreeRoot || path.join(sprintStoreDir(env), sprint.sprintId);
     packet.worktree = packet.worktree || path.join(root, "workbenches", packet.id);
     if (!isInsideWorktree(packet.worktree)) {
-      await (deps.ensureWorktreeAsync ?? ensureWorktreeAsync)({ repo: sprint.repoRoot, baseRef: sprint.baseSha, worktree: packet.worktree, label: packet.id });
+      const leaseInfo = ensureWorktreeLease({ sprint, env, worktree: packet.worktree, packetId: packet.id, kind: "packet", branch: packet.branch, metadata: { mode: sprint.mode ?? null } });
+      packet.worktreeLeaseId = leaseInfo.lease.leaseId;
+      packet.leaseStoreDir = leaseInfo.dispatchDir;
+      try {
+        await (deps.ensureWorktreeAsync ?? ensureWorktreeAsync)({ repo: sprint.repoRoot, baseRef: sprint.baseSha, worktree: packet.worktree, label: packet.id });
+      } catch (err) {
+        releasePacketLease({ sprint, packet, env });
+        throw err;
+      }
+    } else if (!packet.worktreeLeaseId) {
+      const leaseInfo = ensureWorktreeLease({ sprint, env, worktree: packet.worktree, packetId: packet.id, kind: "packet", branch: packet.branch, metadata: { mode: sprint.mode ?? null } });
+      packet.worktreeLeaseId = leaseInfo.lease.leaseId;
+      packet.leaseStoreDir = leaseInfo.dispatchDir;
+    }
+    const preflight = evaluatePreflight({ sprint, packet, worktree: packet.worktree, governance });
+    packet.preflight = { ...preflight, at: Date.now() };
+    if (!preflight.ok) {
+      packet.lastError = "preflight failed: " + preflight.issues.join("; ").slice(-700);
+      try { transitionPacketWorkflow(packet, "blocked", { actor: "preflight", reason: "document/story preflight failed", evidence: { reason: packet.lastError } }); } catch { packet.status = "blocked"; packet.workflowState = "blocked"; }
+      packet.finishedAt = Date.now();
+      refreshSprintStats(sprint);
+      persist();
+      return packet;
     }
     const effectiveDocs = packetEffectiveDocuments(packet, { sprint });
     const scaffold = scaffoldObjectDocuments({ worktree: packet.worktree, packet: { ...packet, documents: effectiveDocs } });
@@ -1238,8 +1326,8 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
         packet.documentResults = finalEval.documentResults;
         packet.gateResults = mergeGateResults(packet.gateResults, finalEval.gateResults);
         if (!finalEval.ok) {
-          packet.status = "verify_failed";
           packet.lastError = "method gate failed: " + finalEval.blocking.map((g) => `${g.id} (${g.detail})`).join("; ").slice(-800);
+          try { transitionPacketWorkflow(packet, "verify_failed", { actor: "runtime", reason: "final method gate failed", evidence: { gateIds: finalEval.blocking.map((g) => g.id) } }); } catch { packet.status = "verify_failed"; packet.workflowState = "verify_failed"; }
           const lastIdx = serialStages.length - 1;
           packet.stageIndex = lastIdx;
           if (packet.stageResults[lastIdx]) {
@@ -1251,11 +1339,11 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
             };
           }
         } else if (packet.changedFiles?.length) {
-          packet.status = "awaiting_integration";
           packet.lastError = null;
+          try { transitionPacketWorkflow(packet, "awaiting_integration", { actor: "runtime", reason: "all stages passed and final gates satisfied", evidence: { commitSha: packet.commitSha ?? null, changedFiles: packet.changedFiles.length } }); } catch { packet.status = "awaiting_integration"; packet.workflowState = "awaiting_integration"; }
         } else {
-          packet.status = "no_changes";
           packet.lastError = packet.lastError || "session finished without changing files";
+          try { transitionPacketWorkflow(packet, "no_changes", { actor: "runtime", reason: "no committed changes after finalize" }); } catch { packet.status = "no_changes"; packet.workflowState = "no_changes"; }
         }
       };
       if (idx >= serialStages.length) {
@@ -1265,30 +1353,52 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
         while (idx < serialStages.length) {
           const stage = serialStages[idx];
           const priorStage = packet.stageResults[idx];
-          if (priorStage && priorStage.marker === "DONE" && priorStage.status !== "running") {
-            packet.resultMarker = priorStage.marker;
-            const preEval = await evaluateGatesWithAutoJudge({ ...gateCtx(), stage: stage.id });
-            packet.documentResults = preEval.documentResults;
-            packet.gateResults = mergeGateResults(packet.gateResults, preEval.gateResults);
-            if (preEval.ok) {
-              packet.stageResults[idx] = { ...priorStage, status: "passed", gateBlocking: [] };
+          if (priorStage && priorStage.status !== "running" && governance?.recovery?.reusePassedStages !== false) {
+            if (priorStage.status === "passed") {
+              packet.stageResults[idx] = { ...priorStage, status: "passed" };
+              packet.reusedStages = [...new Set([...(Array.isArray(packet.reusedStages) ? packet.reusedStages : []), stage.id])];
+              packet.recoveryLog = [...(Array.isArray(packet.recoveryLog) ? packet.recoveryLog : []), {
+                at: Date.now(), scope: "stage", action: "reused-passed-stage", stage: stage.id, stageIndex: idx,
+                commitSha: priorStage.commitSha ?? packet.commitSha ?? null,
+              }].slice(-50);
               idx += 1;
               packet.stageIndex = idx;
-              packet.resultMarker = priorStage.marker;
+              packet.resultMarker = priorStage.marker ?? packet.resultMarker;
               refreshSprintStats(sprint);
               persist();
               continue;
             }
-            // Still waiting on a manual/judge decision only: do not burn another
-            // model turn for the same completed stage.
-            if (preEval.blocking.length && preEval.blocking.every((g) => g.type !== "auto")) {
-              packet.status = "verify_failed";
-              packet.lastError = `method gate failed at stage ${stage.id}: ` + preEval.blocking.map((g) => `${g.id} (${g.detail})`).join("; ").slice(-800);
-              packet.stageResults[idx] = { ...priorStage, status: "blocked", gateBlocking: preEval.blocking.map((g) => g.id), detail: packet.lastError };
-              break;
+            // A stage previously parked on manual/judge gates already has its
+            // commit + document evidence; after approval, re-evaluate gates only
+            // instead of burning another model turn.
+            if (priorStage.status === "blocked" && (priorStage.commitSha || packet.commitSha) && (priorStage.evidence || priorStage.marker === "DONE")) {
+              const preEval = await evaluateGatesWithAutoJudge({ ...gateCtx(), stage: stage.id });
+              packet.documentResults = preEval.documentResults;
+              packet.gateResults = mergeGateResults(packet.gateResults, preEval.gateResults);
+              if (preEval.ok) {
+                packet.stageResults[idx] = { ...priorStage, status: "passed", gateBlocking: [] };
+                packet.reusedStages = [...new Set([...(Array.isArray(packet.reusedStages) ? packet.reusedStages : []), stage.id])];
+                packet.recoveryLog = [...(Array.isArray(packet.recoveryLog) ? packet.recoveryLog : []), {
+                  at: Date.now(), scope: "stage", action: "reused-evidence-after-approval", stage: stage.id, stageIndex: idx,
+                  commitSha: priorStage.commitSha ?? packet.commitSha ?? null, gateIds: (preEval.gateResults ?? []).filter((g) => g.status === "passed").map((g) => g.id),
+                }].slice(-50);
+                idx += 1;
+                packet.stageIndex = idx;
+                packet.resultMarker = priorStage.marker ?? "DONE";
+                refreshSprintStats(sprint);
+                persist();
+                continue;
+              }
+              if (preEval.blocking.length && preEval.blocking.every((g) => g.type !== "auto")) {
+                packet.lastError = `method gate failed at stage ${stage.id}: ` + preEval.blocking.map((g) => `${g.id} (${g.detail})`).join("; ").slice(-800);
+                try { transitionPacketWorkflow(packet, "verify_failed", { actor: "runtime", reason: "stage waiting on non-auto gate approval", evidence: { stage: stage.id, gateIds: preEval.blocking.map((g) => g.id) } }); } catch { packet.status = "verify_failed"; packet.workflowState = "verify_failed"; }
+                packet.stageResults[idx] = { ...priorStage, status: "blocked", gateBlocking: preEval.blocking.map((g) => g.id), detail: packet.lastError };
+                break;
+              }
             }
           }
-          packet.status = "running";
+          try { transitionStageWorkflow(packet, idx, "running", { actor: "runner", reason: "stage turn started", evidence: { stage: stage.id } }); } catch { packet.stageResults[idx] = { ...(packet.stageResults[idx] ?? {}), stage: stage.id, status: "running" }; }
+          packet.workflowState = "running";
           packet.lastError = null;
           const stageStartedAt = Date.now();
           const fullPrompt = buildPacketPrompt(packet, { sprint, stage });
@@ -1298,8 +1408,8 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
           if (outcome.kind === "requeue") return requeueSystemic(outcome.errText);
           recordTurnUsage(packet, outcome, Date.now() - stageStartedAt);
           if (outcome.kind === "stop") {
-            packet.status = outcome.status;
             packet.lastError = outcome.error;
+            try { transitionPacketWorkflow(packet, outcome.status === "interrupted" ? "interrupted" : "failed", { actor: "runtime", reason: "stage turn stopped", evidence: { reason: outcome.error } }); } catch { packet.status = outcome.status; packet.workflowState = outcome.status; }
             packet.stageResults[idx] = {
               ...(packet.stageResults[idx] ?? {}),
               stage: stage.id,
@@ -1335,31 +1445,33 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
             ...(packet.commitSha ? { commitSha: packet.commitSha } : {}),
           };
           if (!commit.ok) {
-            packet.status = "failed";
             packet.lastError = "commit failed: " + commit.error;
             markFailureClassification(packet, packet.lastError);
+            try { transitionPacketWorkflow(packet, "failed", { actor: "runtime", reason: "stage commit failed", evidence: { reason: String(commit.error ?? "") } }); } catch { packet.status = "failed"; packet.workflowState = "failed"; }
             packet.stageResults[idx] = { ...stageEntry, status: "failed", detail: packet.lastError };
             break;
           }
           if (parsed.marker === "BLOCKED") {
-            packet.status = "blocked";
             packet.lastError = `stage ${stage.id} reported BLOCKED`;
+            try { transitionPacketWorkflow(packet, "blocked", { actor: "agent", reason: "packet reported BLOCKED", evidence: { stage: stage.id } }); } catch { packet.status = "blocked"; packet.workflowState = "blocked"; }
             packet.stageResults[idx] = { ...stageEntry, status: "blocked", detail: packet.lastError };
             break;
           }
-          if (parsed.marker !== "DONE") {
-            packet.status = "verify_failed";
-            packet.lastError = `stage ${stage.id} missing SPRINT_RESULT: DONE`;
-            packet.stageResults[idx] = { ...stageEntry, status: "failed", gateBlocking: ["result-marker"], detail: packet.lastError };
-            break;
-          }
           if (!stageEval.ok) {
-            packet.status = "verify_failed";
             packet.lastError = `method gate failed at stage ${stage.id}: ` + stageEval.blocking.map((g) => `${g.id} (${g.detail})`).join("; ").slice(-800);
+            try { transitionPacketWorkflow(packet, "verify_failed", { actor: "runtime", reason: "stage gates failed", evidence: { stage: stage.id, gateIds: stageEval.blocking.map((g) => g.id) } }); } catch { packet.status = "verify_failed"; packet.workflowState = "verify_failed"; }
             packet.stageResults[idx] = { ...stageEntry, status: "blocked", gateBlocking: stageEval.blocking.map((g) => g.id), detail: packet.lastError };
             break;
           }
-          packet.stageResults[idx] = { ...stageEntry, status: "passed", gateBlocking: [] };
+          const stageEvidence = stageCompletionEvidence(packet, { stage: stage.id, commit, stageEval });
+          if (!stageEvidence.ok) {
+            packet.lastError = `stage ${stage.id} evidence insufficient: ${stageEvidence.issues.join("; ")}`;
+            try { transitionPacketWorkflow(packet, "verify_failed", { actor: "runtime", reason: "stage evidence insufficient", evidence: { stage: stage.id, issues: stageEvidence.issues } }); } catch { packet.status = "verify_failed"; packet.workflowState = "verify_failed"; }
+            packet.stageResults[idx] = { ...stageEntry, status: "blocked", gateBlocking: ["stage-evidence"], detail: packet.lastError, evidence: stageEvidence.evidence };
+            break;
+          }
+          try { transitionStageWorkflow(packet, idx, "passed", { actor: "runtime", reason: "stage evidence satisfied", evidence: stageEvidence.evidence }); } catch { /* stage result overwritten below with passed evidence */ }
+          packet.stageResults[idx] = { ...stageEntry, status: "passed", gateBlocking: [], evidence: stageEvidence.evidence };
           idx += 1;
           packet.stageIndex = idx;
           refreshSprintStats(sprint);
@@ -1381,8 +1493,8 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
       if (outcome.kind === "requeue") return requeueSystemic(outcome.errText);
       recordTurnUsage(packet, outcome, Date.now() - turnStartedAt);
       if (outcome.kind === "stop") {
-        packet.status = outcome.status;
         packet.lastError = outcome.error;
+        try { transitionPacketWorkflow(packet, outcome.status === "interrupted" ? "interrupted" : "failed", { actor: "runtime", reason: "packet turn stopped", evidence: { reason: outcome.error } }); } catch { packet.status = outcome.status; packet.workflowState = outcome.status; }
         packet.finishedAt = Date.now();
         refreshSprintStats(sprint);
         persist();
@@ -1403,31 +1515,41 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
       const gateEval = await evaluateGatesWithAutoJudge(gateCtx());
       packet.documentResults = gateEval.documentResults;
       packet.gateResults = gateEval.gateResults;
+      const doneGate = (Array.isArray(gateEval.gateResults) ? gateEval.gateResults : []).find((g) => g.check === "result-done");
+      packet.completionEvidence = {
+        ...(doneGate?.evidence ?? {}),
+        gateIds: (gateEval.gateResults ?? []).filter((g) => g.status === "passed").map((g) => g.id),
+        markerAdvisory: parsed.marker ?? null,
+        checkedAt: Date.now(),
+      };
+      const setState = (to, reason, evidence = null) => {
+        try { transitionPacketWorkflow(packet, to, { actor: "runtime", reason, evidence }); } catch { packet.status = to; packet.workflowState = to; }
+      };
       if (!commit.ok) {
-        packet.status = "failed";
         packet.lastError = "commit failed: " + commit.error;
         markFailureClassification(packet, packet.lastError);
+        setState("failed", "packet commit failed", { reason: String(commit.error ?? "") });
       } else if (commit.changed) {
         if (parsed.marker === "BLOCKED") {
-          packet.status = "blocked";
+          setState("blocked", "packet reported BLOCKED", { commitSha: commit.commitSha ?? null });
         } else if (!gateEval.ok) {
-          packet.status = "verify_failed";
           packet.lastError = "method gate failed: " + gateEval.blocking.map((g) => `${g.id} (${g.detail})`).join("; ").slice(-800);
+          setState("verify_failed", "packet gates failed", { gateIds: gateEval.blocking.map((g) => g.id), commitSha: commit.commitSha ?? null });
         } else {
-          packet.status = "awaiting_integration";
+          setState("awaiting_integration", "runtime completion evidence satisfied", { commitSha: commit.commitSha ?? null, changedFiles: commit.changedFiles?.length ?? 0, gateIds: packet.completionEvidence.gateIds });
         }
       } else if (parsed.marker === "BLOCKED") {
-        packet.status = "blocked";
+        setState("blocked", "packet reported BLOCKED");
       } else {
-        packet.status = "no_changes";
         packet.lastError = packet.lastError || "session finished without changing files";
+        setState("no_changes", "no committed changes");
       }
       await notifyPacketEvent();
     }
   } catch (err) {
-    packet.status = "failed";
     packet.lastError = String(err?.message ?? err);
     markFailureClassification(packet, packet.lastError);
+    try { transitionPacketWorkflow(packet, "failed", { actor: "runtime", reason: "packet runner error", evidence: { reason: String(err?.message ?? err) } }); } catch { packet.status = "failed"; packet.workflowState = "failed"; }
   }
   packet.finishedAt = Date.now();
   const stagedIncomplete = isStagedIncompletePacket(packet, modeMethod);
@@ -1466,8 +1588,11 @@ async function runRun({ flags, deps = {} }) {
     return defaultStatuses.has(p.status);
   };
   const autoIntegrate = flags["no-auto-integrate"] ? false : (flags["auto-integrate"] !== undefined ? Boolean(flags["auto-integrate"]) : Boolean(modeExec.autoIntegrate));
-  const autoLand = flags["no-auto-land"] ? false : (flags["auto-land"] !== undefined ? Boolean(flags["auto-land"]) : Boolean(modeExec.autoLand));
-  const landRemote = String(flags["land-remote"] ?? modeExec.landRemote ?? "gitee");
+  // Automatic landing to main is forbidden: landing requires batch CI evidence
+  // bound to the integration commit plus an explicit release approval.
+  const autoLandRequested = Boolean(flags["auto-land"]);
+  const governance = governanceOfSprint(sprint, env);
+  const dispatchDir = dispatchDirOf(sprint, env);
   if (flags["dry-run"]) {
     const wouldRun = sprint.packets.filter(shouldRunPacket);
     return {
@@ -1479,7 +1604,10 @@ async function runRun({ flags, deps = {} }) {
       harness,
       capacity,
       autoIntegrate,
-      autoLand,
+      autoLand: false,
+      autoLandRequested,
+      ...(autoLandRequested ? { autoLandNote: "auto-land is disabled; use `facet sprint ci` then `facet sprint release --approve --by <name>` and `facet sprint land`" } : {}),
+      governance: governance ? { template: governance.template, release: governance.release, verification: governance.verification } : null,
       wouldRun: wouldRun.map((p) => ({ id: p.id, title: p.title, status: p.status, worktree: p.worktree || path.join(sprint.worktreeRoot, "workbenches", p.id) })),
     };
   }
@@ -1491,6 +1619,18 @@ async function runRun({ flags, deps = {} }) {
   let storagePrune = null;
   let systemicPause = null;
   try {
+    // Reclaim worktrees leased by crashed/killed runners before starting new
+    // work. Leases are the hard ownership record for worktree lifecycle.
+    let leaseSweep = null;
+    try {
+      leaseSweep = sweepOrphanLeases({ dispatchDir, removeWorktrees: true });
+      if (leaseSweep.swept.length) {
+        sprint.leaseSweep = { at: Date.now(), swept: leaseSweep.swept.length, active: leaseSweep.active };
+        persist();
+      }
+    } catch (err) {
+      leaseSweep = { error: String(err?.message ?? err) };
+    }
     // A live lock guarantees no other runner owns this sprint; any `running`
     // packet left in the record is from a crashed/killed runner. Requeue it as
     // interrupted so it resumes in the same worktree + same ACP session.
@@ -1543,17 +1683,29 @@ async function runRun({ flags, deps = {} }) {
         if (free !== null && free < need) {
           throw Object.assign(new Error(`free disk ${free}MB < ${need}MB before creating worktree for ${packet.id}`), { code: "SPRINT_DISK_LOW", freeMb: free, needMb: need });
         }
+        const leaseInfo = ensureWorktreeLease({ sprint, env, worktree: packet.worktree, packetId: packet.id, kind: "packet", branch: packet.branch, metadata: { mode: sprint.mode ?? null } });
+        packet.worktreeLeaseId = leaseInfo.lease.leaseId;
+        packet.leaseStoreDir = leaseInfo.dispatchDir;
         // Start from the latest integrated head when one exists: new packets
         // see earlier packets' changes and are far less likely to conflict.
         const integrationHead = tryGit(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`]);
-        await ensureWorktreeAsyncImpl({ repo: sprint.repoRoot, baseRef: integrationHead || sprint.baseSha, worktree: packet.worktree, label: packet.id });
+        const repoHead = tryGit(sprint.repoRoot, ["rev-parse", "--verify", "HEAD"]);
+        try {
+          await ensureWorktreeAsyncImpl({ repo: sprint.repoRoot, baseRef: integrationHead || repoHead || sprint.baseSha, worktree: packet.worktree, label: packet.id });
+        } catch (err) {
+          releasePacketLease({ sprint, packet, env });
+          throw err;
+        }
       } finally {
         releaseWorktreeSlot();
       }
     };
     const facetScript = deps.facetScript || null;
-    const centralVerify = resolveCentralVerify({ modeExecution: modeExec, flags, sprintIntegration: sprint.integration });
-    const verifyCommand = centralVerify ? null : (flags["verify-command"] ?? sprint.integration?.verifyCommand ?? null);
+    const batchVerifyCommand = flags["verify-command"] ?? sprint.integration?.verifyCommand ?? sprint.verifyCommand ?? null;
+    if (batchVerifyCommand) sprint.integration = { ...(sprint.integration ?? {}), verifyCommand: batchVerifyCommand };
+    const packetVerifyCommand = flags["packet-verify-command"] !== undefined
+      ? String(flags["packet-verify-command"])
+      : (governance?.verification?.perPacket === "full" ? batchVerifyCommand : (governance?.verification?.perPacket === "targeted" ? (sprint.packetVerifyCommand ?? null) : null));
     const integrationTimeoutMs = intFlag(flags["integration-timeout-ms"], "integration-timeout-ms", { min: 1000, max: 3600000, fallback: 900000 });
     let integrationWt = null;
     let integrationChain = Promise.resolve();
@@ -1640,6 +1792,7 @@ async function runRun({ flags, deps = {} }) {
         packet.worktreeCleanupPending = false;
         delete packet.worktreeCleanupTimedOutAt;
         delete packet.worktreeCleanupLastError;
+        releasePacketLease({ sprint, packet, env, markTerminal: true });
       } else if (result?.timedOut) {
         cleanupStats.timedOut += 1;
         packet.worktreeCleanupTimedOutAt = Date.now();
@@ -1781,6 +1934,7 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
               }
             } catch { /* ignore */ } finally {
               finishOrphanCleanupStats(result);
+              try { releaseLease({ dispatchDir, worktree: full }); } catch { /* ignore */ }
             }
           })();
           trackCleanupTask(task, full);
@@ -1848,73 +2002,18 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
     if (freeAtStart !== null && freeAtStart < minFreeMb(env)) await startupCleanup.done;
     syncCleanupState();
     persist();
-    const landIntegrationImpl = deps.landIntegration ?? landIntegration;
-    let landPending = false;
-    let landChain = Promise.resolve();
-    const recordLandError = (err) => {
-      sprint.integration = {
-        ...(sprint.integration ?? {}),
-        lastLandError: String(err?.message ?? err).slice(-700),
-        lastLandAttemptAt: Date.now(),
-      };
-      persist();
-    };
-    // Auto-land runs off the integration/worker critical path: landing creates
-    // a fresh worktree from remote main, which is slow; blocking workers here
-    // starves dispatch and freezes session event handling. Requests coalesce
-    // while one landing is in flight; a newer integration sets landPending so
-    // one more landing follows.
-    let centralLandFailed = false;
-    let centralLandInFlight = false;
-    const requestAutoLand = () => {
-      if (!autoLand) return Promise.resolve();
-      landPending = true;
-      landChain = landChain.then(async () => {
-        if (!landPending) return;
-        landPending = false;
-        if (lowDisk || systemicPause) return;
-        if (centralVerify) {
-          // A failed batch blocks further auto-landing in this run (new work
-          // or manual `sprint land` retries); never run two central CIs at once.
-          if (centralLandFailed || centralLandInFlight) return;
-          if (!hasUnlandedIntegratedPackets(sprint)) return;
-          centralLandInFlight = true;
-        }
-        try {
-          await landIntegrationImpl({ sprint, persist, remote: landRemote, push: true, verifyCommand: null, centralVerify, timeoutMs: integrationTimeoutMs, env });
-          if (centralVerify) centralLandFailed = false;
-        } catch (err) {
-          if (centralVerify) centralLandFailed = true;
-          recordLandError(err);
-        } finally {
-          if (centralVerify) centralLandInFlight = false;
-        }
-      }).catch((err) => {
-        if (centralVerify) {
-          centralLandFailed = true;
-          centralLandInFlight = false;
-        }
-        recordLandError(err);
-      });
-      return landChain;
-    };
-    const flushAutoLand = async () => {
-      if (landPending) await requestAutoLand();
-      await landChain;
-    };
     const autoIntegratePacket = (packet) => {
       integrationChain = integrationChain.then(async () => {
         try {
-          if (!integrationWt) integrationWt = await prepareIntegrationWorktreeAsync({ sprint, integrationBranch });
+          if (!integrationWt) integrationWt = await prepareIntegrationWorktreeAsync({ sprint, integrationBranch, env });
           integrateTargetPackets({
             sprint,
             targets: [packet],
             persist,
             integrationWt,
             integrationBranch,
-            verifyCommand,
+            verifyCommand: batchVerifyCommand,
             timeoutMs: integrationTimeoutMs,
-            centralVerify,
           });
           if (autoIntegrate && packet.status === "merge_conflict") {
             if (requeueMergeConflictPacket({ sprint, packet, env, persist, scheduleCleanup: scheduleWorktreeCleanup })) {
@@ -1935,19 +2034,9 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
               persist,
             });
           }
-          if (autoLand && packet.status === "integrated") {
-            if (centralVerify) {
-              // After a red central batch, do not hammer CI again inside this
-              // run; new integrations in a later run (or manual `sprint land`)
-              // retry with the updated batch.
-              if (!centralLandFailed && countUnlandedIntegratedPackets(sprint) >= centralVerify.batchSize) void requestAutoLand();
-            } else {
-              void requestAutoLand();
-            }
-          }
         } catch (err) {
-          packet.status = "verify_failed";
           packet.lastError = "auto-integrate failed: " + String(err?.message ?? err).slice(-800);
+          try { transitionPacketWorkflow(packet, "verify_failed", { actor: "runtime", reason: "auto-integrate error", evidence: { reason: packet.lastError } }); } catch { packet.status = "verify_failed"; packet.workflowState = "verify_failed"; }
         }
         refreshSprintStats(sprint);
         persist();
@@ -1978,10 +2067,11 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
               return;
             }
             worktreeReady = false;
-            packet.status = "failed";
             packet.lastError = String(err?.message ?? err);
             markFailureClassification(packet, packet.lastError);
             packet.finishedAt = Date.now();
+            try { transitionPacketWorkflow(packet, "failed", { actor: "runtime", reason: "worktree setup failed", evidence: { reason: packet.lastError } }); } catch { packet.status = "failed"; packet.workflowState = "failed"; }
+            releasePacketLease({ sprint, packet, env });
             refreshSprintStats(sprint);
             persist();
             results.push(summarizeDone(packet));
@@ -2007,7 +2097,7 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
         }
         let done;
         try {
-          done = await runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, persist, facetScript, isCircuitOpen: () => Boolean(systemicPause), verifyCommand });
+          done = await runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, persist, facetScript, isCircuitOpen: () => Boolean(systemicPause), verifyCommand: packetVerifyCommand });
         } finally {
           if (globalSlotLease) globalSlotLease.release();
         }
@@ -2049,20 +2139,11 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
     await Promise.all(Array.from({ length: Math.min(capacity, queue.length) }, () => worker()));
     if (autoIntegrate && integrationChain) await integrationChain;
     if (autoIntegrate) await waitCleanupIdle();
-    if (autoLand && autoIntegrate) {
-      if (centralVerify) {
-        if (!centralLandFailed && !lowDisk && !systemicPause && hasUnlandedIntegratedPackets(sprint)) await requestAutoLand();
-        await flushAutoLand();
-      } else {
-        await flushAutoLand();
-        if (!lowDisk && !systemicPause && hasUnlandedIntegratedPackets(sprint)) {
-          try {
-            await landIntegrationImpl({ sprint, persist, remote: landRemote, push: true, verifyCommand: null, timeoutMs: integrationTimeoutMs });
-          } catch (err) {
-            recordLandError(err);
-          }
-        }
-      }
+    // Keep worktrees for resumable packets, but release their run-scoped leases
+    // when this runner exits. A crashed runner's active leases are swept on the
+    // next start; live leases never leak past a normal run.
+    for (const p of sprint.packets) {
+      if (p.worktreeLeaseId && p.status !== "running") releasePacketLease({ sprint, packet: p, env });
     }
     refreshSprintStats(sprint);
     const by = sprint.stats.byStatus;
@@ -2085,6 +2166,11 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
       harness,
       ran: results.length,
       resetStale,
+      autoIntegrate,
+      autoLand: false,
+      autoLandRequested,
+      ...(autoLandRequested ? { autoLandNote: "auto-land is disabled; use `facet sprint ci` then `facet sprint release --approve --by <name>` and `facet sprint land`" } : {}),
+      release: summarizeReleaseState(sprint, governance),
       lowDisk,
       systemicPause,
       a2aFlush,
@@ -2093,7 +2179,6 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
       freeDiskMb: diskFreeMb(sprint.repoRoot),
       stats: sprint.stats,
       integration: sprint.integration ?? null,
-      ...(centralVerify ? { centralVerify: { command: centralVerify.command, timeoutMs: centralVerify.timeoutMs, batchSize: centralVerify.batchSize }, landFailedThisRun: centralLandFailed } : {}),
       results,
     };
   } finally {
@@ -2114,75 +2199,174 @@ function runStatus({ flags }) {
     modePlugin: modeSummaryOfRecord(record),
     stats: summarizeSprintPackets(record.packets),
     integration: record.integration ?? null,
+    release: summarizeReleaseState(record, governanceOfSprint(record, process.env)),
     packets: packetRows(record.packets),
   };
 }
 
-function runRecover({ flags }) {
+function runRecover({ flags, deps = {} }) {
   const sprint = loadRecordOrThrow(flags);
+  const env = deps.env ?? process.env;
   const dir = flags.dir ? path.resolve(flags.dir) : null;
   const persist = () => saveSprintRecord(sprint, { dir: dir ?? null });
-  if (!sprint.worktreeRoot) sprint.worktreeRoot = path.join(dir ?? sprintStoreDir(process.env), sprint.sprintId);
+  if (!sprint.worktreeRoot) sprint.worktreeRoot = path.join(dir ?? sprintStoreDir(env), sprint.sprintId);
+  const governance = governanceOfSprint(sprint, env);
+  const method = sprint.modeSnapshot?.method ?? sprint.modePlugin?.method ?? null;
+  const stages = isSerialStageExecution(method) ? method.stages : null;
+  const reset = Boolean(flags.reset);
   const recovered = [];
   for (const packet of sprint.packets) {
     if (packet.status === "running") continue;
-    if (!["failed", "no_changes", "interrupted", "blocked"].includes(packet.status)) continue;
+    if (!["failed", "no_changes", "interrupted", "blocked", "verify_failed"].includes(packet.status)) continue;
+    // A packet blocked by preflight never entered the model stage; once source
+    // documents are fixed it can be requeued directly without a worktree commit.
+    if (packet.status === "blocked" && (packet.preflight?.ok === false || String(packet.lastError ?? "").startsWith("preflight failed:"))) {
+      const fromStatus = packet.status;
+      try {
+        transitionPacketWorkflow(packet, "queued", { actor: "recover", reason: "preflight blocked packet requeued after source documents updated", evidence: { preflight: packet.preflight ?? null, reason: "preflight" } });
+      } catch {
+        packet.status = "queued";
+        packet.workflowState = "queued";
+      }
+      // Preflight-blocked packets never did model work, so drop their clean
+      // worktree and let the next run recreate it from current repo HEAD to pick
+      // up the fixed source documents.
+      if (packet.worktree && isInsideWorktree(packet.worktree)) removePacketWorktree({ sprint, packet });
+      packet.worktreeCleanupPending = false;
+      packet.worktreeRemovedAt = Date.now();
+      packet.worktreeLeaseId = null;
+      packet.sessionId = null;
+      packet.lastError = null;
+      packet.finishedAt = null;
+      packet.recoveryLog = [...(Array.isArray(packet.recoveryLog) ? packet.recoveryLog : []), {
+        at: Date.now(), scope: "packet", action: "requeue-preflight-blocked", fromStatus,
+      }].slice(-50);
+      recovered.push({ id: packet.id, status: "queued", recoveryScope: "packet", fromStatus, preflight: true });
+      continue;
+    }
+    // Stage-level recovery: preserve passed stages, their commits, the same
+    // worktree and the same session; resume only from the failed stage. Full
+    // packet reset happens only with explicit `--reset`.
+    if (stages && governance?.recovery?.granularity !== "packet" && governance?.recovery?.reusePassedStages !== false) {
+      const stageIdx = stageIndexForPacket(packet, method);
+      const incomplete = stageIdx < stages.length;
+      if (incomplete && !reset) {
+        const prior = Array.isArray(packet.stageResults) ? packet.stageResults : [];
+        const reusedStages = stages.slice(0, stageIdx).filter((_, i) => prior[i]?.status === "passed").map((s) => (typeof s === "string" ? s : s.id));
+        const stageId = typeof stages[stageIdx] === "string" ? stages[stageIdx] : stages[stageIdx].id;
+        const fromStatus = packet.status;
+        try { transitionPacketWorkflow(packet, "queued", { actor: "recover", reason: "resume from failed stage preserving passed stages", evidence: { stage: stageId, stageIndex: stageIdx, reusedStages, commitSha: packet.commitSha ?? null } }); } catch { packet.status = "queued"; packet.workflowState = "queued"; }
+        packet.stageIndex = stageIdx;
+        packet.lastError = null;
+        packet.finishedAt = null;
+        packet.recoveryLog = [...(Array.isArray(packet.recoveryLog) ? packet.recoveryLog : []), {
+          at: Date.now(), scope: "stage", action: "resume-failed-stage", fromStatus, stage: stageId, stageIndex: stageIdx, reusedStages, commitSha: packet.commitSha ?? null,
+        }].slice(-50);
+        recovered.push({ id: packet.id, status: "queued", recoveryScope: "stage", fromStatus, stage: stageId, stageIndex: stageIdx, reusedStages });
+        continue;
+      }
+      if (incomplete && reset) {
+        const fromStatus = packet.status;
+        if (packet.worktree) removePacketWorktree({ sprint, packet });
+        packet.worktreeCleanupPending = false;
+        packet.worktreeRemovedAt = Date.now();
+        const retryNo = Number(packet.manualRetries ?? 0) + 1;
+        packet.manualRetries = retryNo;
+        if (packet.branch) packet.branch = `${packet.branch}-reset${retryNo}`;
+        packet.stageResults = [];
+        packet.stageStateLog = [];
+        packet.stageIndex = 0;
+        packet.commitSha = null;
+        packet.changedFiles = null;
+        packet.sessionId = null;
+        packet.resultMarker = null;
+        packet.worktreeLeaseId = null;
+        packet.lastError = null;
+        packet.finishedAt = null;
+        try { transitionPacketWorkflow(packet, "queued", { actor: "recover", reason: "full packet reset requested", evidence: { reset: true, fromStatus } }); } catch { packet.status = "queued"; packet.workflowState = "queued"; }
+        packet.recoveryLog = [...(Array.isArray(packet.recoveryLog) ? packet.recoveryLog : []), {
+          at: Date.now(), scope: "packet", action: "reset-packet", fromStatus, previousStageIndex: stageIdx,
+        }].slice(-50);
+        recovered.push({ id: packet.id, status: "queued", recoveryScope: "packet", fromStatus, reset: true });
+        continue;
+      }
+    }
     if (!packet.worktree || !isInsideWorktree(packet.worktree)) continue;
     const commit = commitPacketWorktree({ sprint, packet });
     if (!commit.ok) {
-      packet.status = "failed";
       packet.lastError = "recover commit failed: " + commit.error;
       markFailureClassification(packet, packet.lastError);
+      try { transitionPacketWorkflow(packet, "failed", { actor: "recover", reason: "recover commit failed", evidence: { reason: packet.lastError } }); } catch { packet.status = "failed"; packet.workflowState = "failed"; }
       continue;
     }
     if (!commit.changed) {
       if (packet.resultMarker === "BLOCKED") {
-        packet.status = "blocked";
+        try { transitionPacketWorkflow(packet, "blocked", { actor: "recover", reason: "packet reported BLOCKED", evidence: { markerAdvisory: "BLOCKED" } }); } catch { packet.status = "blocked"; packet.workflowState = "blocked"; }
         if (String(packet.lastError ?? "").startsWith("commit failed")) packet.lastError = null;
       }
       continue;
     }
     packet.commitSha = commit.commitSha;
     packet.changedFiles = commit.changedFiles;
-    packet.status = packet.resultMarker === "BLOCKED" ? "blocked" : "awaiting_integration";
-    packet.lastError = null;
-    packet.failureKind = null;
-    packet.failureRetryable = null;
+    if (packet.resultMarker === "BLOCKED") {
+      try { transitionPacketWorkflow(packet, "blocked", { actor: "recover", reason: "packet reported BLOCKED", evidence: { commitSha: commit.commitSha ?? null } }); } catch { packet.status = "blocked"; packet.workflowState = "blocked"; }
+    } else {
+      try { transitionPacketWorkflow(packet, "awaiting_integration", { actor: "recover", reason: "uncommitted packet changes committed during recover", evidence: { commitSha: commit.commitSha ?? null, changedFiles: commit.changedFiles.length } }); } catch { packet.status = "awaiting_integration"; packet.workflowState = "awaiting_integration"; }
+      packet.lastError = null;
+      packet.failureKind = null;
+      packet.failureRetryable = null;
+    }
     recovered.push({ id: packet.id, status: packet.status, commitSha: packet.commitSha, changedFiles: packet.changedFiles.length });
   }
   refreshSprintStats(sprint);
   const open = sprint.packets.filter((p) => ["queued", "running", "interrupted", "failed", "blocked", "no_changes", "awaiting_integration"].includes(p.status));
   sprint.status = open.some((p) => p.status === "awaiting_integration") ? "awaiting_integration" : (open.length ? "planned" : "integrated");
   persist();
-  return { ok: true, sprintId: sprint.sprintId, recovered, stats: sprint.stats };
+  return { ok: true, sprintId: sprint.sprintId, recovered, recoveryGranularity: governance?.recovery?.granularity ?? "stage", stats: sprint.stats };
 }
 
-function prepareIntegrationWorktree({ sprint, integrationBranch }) {
+function prepareIntegrationWorktree({ sprint, integrationBranch, env = process.env }) {
   const integrationWt = path.join(sprint.worktreeRoot, "workbenches", "integration");
-  const existingBranchSha = tryGit(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`]);
-  if (!isInsideWorktree(integrationWt)) {
-    ensureWorktree({ repo: sprint.repoRoot, baseRef: existingBranchSha || sprint.baseSha, worktree: integrationWt, label: "integration" });
+  const dispatchDir = dispatchDirOf(sprint, env);
+  const lease = acquireLease({ dispatchDir, repoRoot: sprint.repoRoot, worktree: integrationWt, branch: integrationBranch, runId: runIdOf(sprint), workstreamId: sprint.workstreamId ?? null, kind: "integration", packetId: null, ownerPid: process.pid, env });
+  try {
+    const existingBranchSha = tryGit(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`]);
+    if (!isInsideWorktree(integrationWt)) {
+      ensureWorktree({ repo: sprint.repoRoot, baseRef: existingBranchSha || sprint.baseSha, worktree: integrationWt, label: "integration" });
+    }
+    const current = tryGit(integrationWt, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    if (!current || current === "HEAD") {
+      const co = tryGitWithError(integrationWt, ["checkout", "-q", "-B", integrationBranch]);
+      if (!co.ok) throw Object.assign(new Error("cannot checkout integration branch: " + co.stderr), { code: "SPRINT_INTEGRATE_FAILED" });
+    }
+    sprint.integrationLease = { leaseId: lease.leaseId, worktree: integrationWt, storeDir: dispatchDir };
+    return integrationWt;
+  } catch (err) {
+    releaseLease({ dispatchDir, leaseId: lease.leaseId, worktree: integrationWt });
+    throw err;
   }
-  const current = tryGit(integrationWt, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  if (!current || current === "HEAD") {
-    const co = tryGitWithError(integrationWt, ["checkout", "-q", "-B", integrationBranch]);
-    if (!co.ok) throw Object.assign(new Error("cannot checkout integration branch: " + co.stderr), { code: "SPRINT_INTEGRATE_FAILED" });
-  }
-  return integrationWt;
 }
 
-async function prepareIntegrationWorktreeAsync({ sprint, integrationBranch }) {
+async function prepareIntegrationWorktreeAsync({ sprint, integrationBranch, env = process.env }) {
   const integrationWt = path.join(sprint.worktreeRoot, "workbenches", "integration");
-  const existingBranchSha = await tryGitAsync(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`]);
-  if (!(await isInsideWorktreeAsync(integrationWt))) {
-    await ensureWorktreeAsync({ repo: sprint.repoRoot, baseRef: existingBranchSha || sprint.baseSha, worktree: integrationWt, label: "integration" });
+  const dispatchDir = dispatchDirOf(sprint, env);
+  const lease = acquireLease({ dispatchDir, repoRoot: sprint.repoRoot, worktree: integrationWt, branch: integrationBranch, runId: runIdOf(sprint), workstreamId: sprint.workstreamId ?? null, kind: "integration", packetId: null, ownerPid: process.pid, env });
+  try {
+    const existingBranchSha = await tryGitAsync(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`]);
+    if (!(await isInsideWorktreeAsync(integrationWt))) {
+      await ensureWorktreeAsync({ repo: sprint.repoRoot, baseRef: existingBranchSha || sprint.baseSha, worktree: integrationWt, label: "integration" });
+    }
+    const current = await tryGitAsync(integrationWt, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    if (!current || current === "HEAD") {
+      const co = await gitAsync(integrationWt, ["checkout", "-q", "-B", integrationBranch], { timeout: 60000 });
+      if (!co.ok) throw Object.assign(new Error("cannot checkout integration branch: " + (co.stderr || co.stdout || co.error || "timeout")), { code: "SPRINT_INTEGRATE_FAILED" });
+    }
+    sprint.integrationLease = { leaseId: lease.leaseId, worktree: integrationWt, storeDir: dispatchDir };
+    return integrationWt;
+  } catch (err) {
+    releaseLease({ dispatchDir, leaseId: lease.leaseId, worktree: integrationWt });
+    throw err;
   }
-  const current = await tryGitAsync(integrationWt, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  if (!current || current === "HEAD") {
-    const co = await gitAsync(integrationWt, ["checkout", "-q", "-B", integrationBranch], { timeout: 60000 });
-    if (!co.ok) throw Object.assign(new Error("cannot checkout integration branch: " + (co.stderr || co.stdout || co.error || "timeout")), { code: "SPRINT_INTEGRATE_FAILED" });
-  }
-  return integrationWt;
 }
 
 function requeueMergeConflictPacket({ sprint, packet, env, persist, scheduleCleanup = null }) {
@@ -2282,23 +2466,24 @@ function requeueStagedIncompletePacket({ sprint, packet, method }) {
   return true;
 }
 
-function integrateTargetPackets({ sprint, targets, persist, integrationWt, integrationBranch, verifyCommand, timeoutMs, centralVerify = null }) {
+function integrateTargetPackets({ sprint, targets, persist, integrationWt, integrationBranch, verifyCommand }) {
   const results = [];
   const method = sprint.modeSnapshot?.method ?? sprint.modePlugin?.method ?? null;
-  const centralPending = Boolean(centralVerify);
+  const setPacketState = (packet, to, reason, evidence = null) => {
+    try { transitionPacketWorkflow(packet, to, { actor: "integrator", reason, evidence }); } catch {
+      packet.status = to;
+      packet.workflowState = to;
+    }
+  };
   for (const packet of targets) {
     const preMerge = tryGit(integrationWt, ["rev-parse", "HEAD"]);
     const already = gitIsAncestor(integrationWt, packet.branch, "HEAD");
     if (already) {
-      packet.status = "integrated";
+      setPacketState(packet, "integrated", "packet branch already merged in integration", { commitSha: packet.commitSha ?? null });
       packet.lastError = null;
       packet.integratedAt = packet.integratedAt || Date.now();
       packet.worktreeCleanupPending = true;
-      if (centralPending) {
-        applyIntegrationGateResults({ method, packet, status: "pending", detail: "already merged into integration branch; awaiting central batch verification" });
-      } else {
-        applyIntegrationGateResults({ method, packet, passed: true, detail: "already merged" });
-      }
+      applyIntegrationGateResults({ method, packet, passed: true, detail: "already merged; batch CI and explicit release pending" });
       results.push({ id: packet.id, status: packet.status, note: "already merged" });
       persist();
       continue;
@@ -2306,8 +2491,8 @@ function integrateTargetPackets({ sprint, targets, persist, integrationWt, integ
     const merge = tryGitWithError(integrationWt, ["merge", "--no-ff", "--no-edit", packet.branch]);
     if (!merge.ok) {
       tryGit(integrationWt, ["merge", "--abort"]);
-      packet.status = "merge_conflict";
       packet.lastError = String(merge.stderr || merge.stdout || "merge failed").slice(-800);
+      setPacketState(packet, "merge_conflict", "merge into integration branch conflicted", { reason: packet.lastError });
       applyIntegrationGateResults({ method, packet, passed: false, detail: "merge conflict: " + packet.lastError.slice(0, 300) });
       results.push({ id: packet.id, status: packet.status, error: packet.lastError });
       persist();
@@ -2316,33 +2501,26 @@ function integrateTargetPackets({ sprint, targets, persist, integrationWt, integ
     let failure = null;
     const whitespace = tryGitWithError(integrationWt, ["diff", "--check", `${preMerge}..HEAD`]);
     if (!whitespace.ok) failure = "git diff --check failed: " + String(whitespace.stderr || whitespace.stdout).slice(-500);
-    // In central-verify mode the configured verifier runs ONCE on the landing
-    // tree after the whole batch is merged; never run per-packet verification.
-    if (!failure && !centralPending && verifyCommand) {
-      const v = spawnSync("/bin/sh", ["-c", verifyCommand], { cwd: integrationWt, encoding: "utf8", timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 });
-      if (v.status !== 0) {
-        failure = `verify command failed (exit ${v.status}): ` + String((v.stderr || "") + "\n" + (v.stdout || "")).trim().slice(-800);
-      }
-    }
+    // Full batch verification is intentionally NOT run per packet here. It runs
+    // once via `facet sprint ci` on the exact integration commit, and its
+    // evidence is required before release/landing.
     if (failure) {
       if (preMerge) tryGit(integrationWt, ["reset", "--hard", preMerge]);
-      packet.status = "verify_failed";
       packet.lastError = failure;
+      setPacketState(packet, "verify_failed", "integration whitespace check failed", { reason: failure });
       applyIntegrationGateResults({ method, packet, passed: false, detail: failure.slice(0, 500) });
       results.push({ id: packet.id, status: packet.status, error: failure });
       persist();
       continue;
     }
-    packet.status = "integrated";
+    const integratedHead = tryGit(integrationWt, ["rev-parse", "HEAD"]);
     packet.lastError = null;
     packet.integratedAt = Date.now();
     packet.worktreeCleanupPending = true;
-    if (centralPending) {
-      applyIntegrationGateResults({ method, packet, status: "pending", detail: "merged into integration branch; awaiting central batch verification" });
-    } else {
-      applyIntegrationGateResults({ method, packet, passed: true, detail: verifyCommand ? `git diff --check + verify command passed: ${verifyCommand}` : "git diff --check passed" });
-    }
-    results.push({ id: packet.id, status: packet.status, head: tryGit(integrationWt, ["rev-parse", "HEAD"]) });
+    packet.integrationHeadSha = integratedHead || null;
+    setPacketState(packet, "integrated", "merged into integration batch; batch CI pending", { commitSha: packet.commitSha ?? null, integrationSha: integratedHead ?? null });
+    applyIntegrationGateResults({ method, packet, passed: true, detail: "merged into integration batch; diff --check passed; batch CI and explicit release pending" });
+    results.push({ id: packet.id, status: packet.status, head: integratedHead });
     persist();
   }
   const head = tryGit(integrationWt, ["rev-parse", "HEAD"]);
@@ -2350,9 +2528,10 @@ function integrateTargetPackets({ sprint, targets, persist, integrationWt, integ
     ...(sprint.integration ?? {}),
     branch: integrationBranch,
     worktree: integrationWt,
-    verifyCommand,
-    ...(centralPending ? { centralVerify } : {}),
+    verifyCommand: verifyCommand ?? sprint.integration?.verifyCommand ?? null,
     head,
+    headSha: head,
+    mergeSha: head,
     updatedAt: Date.now(),
     results: [...(sprint.integration?.results ?? []), ...results],
   };
@@ -2370,92 +2549,36 @@ async function fetchRemoteMain({ sprint, remote }) {
   return sha;
 }
 
-async function landIntegrationUnlocked({ sprint, persist, remote = "gitee", push = true, verifyCommand = null, timeoutMs = 600000, centralVerify = null, env = process.env }) {
+async function landIntegrationUnlocked({ sprint, persist, remote = "gitee", push = true, verifyCommand = null, timeoutMs = 600000, governance = null, env = process.env }) {
   if (!sprint.worktreeRoot) throw Object.assign(new Error("sprint has no worktreeRoot"), { code: "SPRINT_LAND_FAILED" });
+  // Hard release gate: no CI evidence bound to the exact integration commit and
+  // no recorded approval means main must not move. Per-packet landing is never
+  // allowed; stop before touching any worktree or remote.
+  const gov = governance || governanceOfSprint(sprint, env);
+  const gate = evaluateReleaseGate(sprint, gov);
+  if (!gate.ok) {
+    sprint.releaseGate = gate;
+    throw Object.assign(new Error(`release gate required (${gate.code}): ${gate.errors.map((e) => e.message).join("; ")}`), {
+      code: "RELEASE_GATE_REQUIRED",
+      details: { gate },
+    });
+  }
+  const releaseSha = integrationHeadSha(sprint) || sprint.integration?.head || null;
   const integrationBranch = sprint.integration?.branch || sprintIntegrationBranch(sprint.sprintId);
   const integrationWt = path.join(sprint.worktreeRoot, "workbenches", "integration");
-  const method = sprint.modeSnapshot?.method ?? sprint.modePlugin?.method ?? null;
-  const batchPackets = (sprint.packets ?? []).filter((p) => p.status === "integrated" && !p.landedAt && !p.landedSha);
-  const batchPacketIds = batchPackets.map((p) => p.id);
-  const batchPacketSummaries = batchPackets.map((p) => ({
-    id: p.id,
-    title: p.title ?? null,
-    blueprint: p.blueprint ?? null,
-    group: p.group ?? null,
-    branch: p.branch ?? null,
-    commitSha: p.commitSha ?? null,
-  }));
-  const packetById = (id) => (sprint.packets ?? []).find((p) => p.id === id) ?? null;
-  const applyBatchGates = (passed, status, detail) => {
-    for (const id of batchPacketIds) {
-      const packet = packetById(id);
-      if (packet) applyIntegrationGateResults({ method, packet, passed, status, detail });
-    }
-  };
-  const recordVerificationFailure = (record) => {
-    recordCentralVerification(sprint, record);
-    applyBatchGates(false, "failed", `central verification ${record.status}: ${String(record.outputTail || record.error || "").slice(-300)}`);
-    persist?.();
-  };
-  const runBatchVerify = async (wt, verifiedCommit) => {
-    const batchId = `${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${String(verifiedCommit || "head").slice(0, 7)}`;
-    return runCentralVerify({
-      sprintId: sprint.sprintId,
-      batchId,
-      packetIds: batchPacketIds,
-      worktree: wt,
-      verifiedCommit,
-      command: centralVerify.command,
-      timeoutMs: centralVerify.timeoutMs ?? timeoutMs,
-      env: { ...(env ?? process.env), ...(centralVerify.env ?? {}) },
-    });
-  };
-  const writeVerificationEvidence = async (landingWt, verification) => {
-    const evidencePath = `docs/tide/sprints/${safeSprintPathSegment(sprint.sprintId)}/central-verification-${safeSprintPathSegment(verification.batchId)}.json`;
-    const evidenceDoc = {
-      schema: "tide-sprint-central-verification-record/1",
-      sprintId: sprint.sprintId,
-      batchId: verification.batchId,
-      verifiedCommit: verification.verifiedCommit ?? null,
-      createdAt: new Date().toISOString(),
-      packets: batchPacketSummaries,
-      verification,
-    };
-    const abs = path.join(landingWt, evidencePath);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, JSON.stringify(evidenceDoc, null, 2) + "\n", "utf8");
-    const added = await gitAsync(landingWt, ["add", "--", evidencePath], { timeout: 30000 });
-    if (!added.ok) {
-      throw Object.assign(new Error("central verification evidence git add failed: " + String(added.stderr || added.stdout || added.error || "").slice(-300)), { code: "SPRINT_LAND_EVIDENCE_FAILED" });
-    }
-    const committed = await gitAsync(landingWt, ["-c", "user.name=Tide", "-c", "user.email=tide@localhost", "commit", "-q", "-m", `sprint(${sprint.sprintId}): record central verification ${verification.batchId}`, "--", evidencePath], { timeout: 60000 });
-    if (!committed.ok) {
-      throw Object.assign(new Error("central verification evidence commit failed: " + String(committed.stderr || committed.stdout || committed.error || "").slice(-300)), { code: "SPRINT_LAND_EVIDENCE_FAILED" });
-    }
-    return evidencePath;
-  };
+  const dispatchDir = dispatchDirOf(sprint, env);
   if (!push) {
-    const wt = await prepareIntegrationWorktreeAsync({ sprint, integrationBranch });
-    let verification = null;
-    if (centralVerify) {
-      const verifiedCommit = await tryGitAsync(wt, ["rev-parse", "HEAD"]);
-      verification = await runBatchVerify(wt, verifiedCommit);
-      if (!verification.ok) {
-        recordVerificationFailure(verification);
-        throw Object.assign(new Error(`central verify failed (${verification.status}): ` + String(verification.outputTail || verification.error || "").slice(-600)), { code: "SPRINT_LAND_VERIFY_FAILED", details: { verification } });
-      }
-      recordCentralVerification(sprint, { ...verification, evidencePath: null, persistedToRepo: false, landedSha: null });
-    } else if (verifyCommand) {
+    const wt = await prepareIntegrationWorktreeAsync({ sprint, integrationBranch, env });
+    if (verifyCommand) {
       const v = await runProcessAsync("/bin/sh", ["-c", verifyCommand], { cwd: wt, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 });
       if (!v.ok) {
         throw Object.assign(new Error(`land verify failed (exit ${v.status}): ` + String((v.stderr || "") + "\n" + (v.stdout || "")).trim().slice(-600)), { code: "SPRINT_LAND_VERIFY_FAILED" });
       }
     }
     const head = await tryGitAsync(wt, ["rev-parse", "HEAD"]);
-    sprint.integration = { ...(sprint.integration ?? {}), branch: integrationBranch, worktree: integrationWt, head, updatedAt: Date.now() };
-    if (centralVerify) sprint.integration.centralVerify = centralVerify;
+    sprint.integration = { ...(sprint.integration ?? {}), branch: integrationBranch, worktree: integrationWt, head, headSha: head, updatedAt: Date.now() };
     persist();
-    return { ok: true, pushed: false, head, ...(verification ? { verification } : {}) };
+    return { ok: true, pushed: false, head };
   }
 
   // Land on a dedicated worktree rooted at the LATEST remote main. The live
@@ -2463,8 +2586,6 @@ async function landIntegrationUnlocked({ sprint, persist, remote = "gitee", push
   // other agents also push main while a sprint runs. So:
   //  - fetch with an explicit refspec (never rely on ambiguous `gitee/main`);
   //  - merge the integration branch into a fresh remote-main checkout;
-  //  - in central-verify mode run the batch verifier ONCE here, persist its
-  //    evidence in the repo, then push;
   //  - retry merge+push when main advanced underneath us (non-fast-forward).
   // Every git step here is async: landing must never freeze the sprint event
   // loop or block workers from dispatching the next queued packet.
@@ -2475,14 +2596,17 @@ async function landIntegrationUnlocked({ sprint, persist, remote = "gitee", push
       try { await fs.promises.rm(landingWt, { recursive: true, force: true, maxRetries: 0 }); } catch { /* ignore */ }
       await gitAsync(sprint.repoRoot, ["worktree", "prune"], { timeout: 30000 });
     }
+    try { releaseLease({ dispatchDir, worktree: landingWt }); } catch { /* ignore */ }
   };
   let lastError = null;
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const remoteMainSha = await fetchRemoteMain({ sprint, remote });
     await dropLanding();
-    await ensureWorktreeAsync({ repo: sprint.repoRoot, baseRef: remoteMainSha, worktree: landingWt, label: "landing" });
+    const landingLease = acquireLease({ dispatchDir, repoRoot: sprint.repoRoot, worktree: landingWt, branch: "main", runId: runIdOf(sprint), workstreamId: sprint.workstreamId ?? null, kind: "landing", packetId: null, ownerPid: process.pid, env });
+    sprint.landingLease = { leaseId: landingLease.leaseId, worktree: landingWt, storeDir: dispatchDir };
     try {
+      await ensureWorktreeAsync({ repo: sprint.repoRoot, baseRef: remoteMainSha, worktree: landingWt, label: "landing" });
       const currentTip = await tryGitAsync(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`]);
       if (currentTip && !(await gitIsAncestorAsync(landingWt, currentTip, "HEAD"))) {
         const merge = await gitAsync(landingWt, ["merge", "--no-ff", "--no-edit", currentTip], { timeout: 180000 });
@@ -2491,29 +2615,7 @@ async function landIntegrationUnlocked({ sprint, persist, remote = "gitee", push
           throw Object.assign(new Error(`land merge ${remote}/main conflict: ` + String(merge.stderr || merge.stdout || merge.error || "timeout").trim().slice(-500)), { code: "SPRINT_LAND_CONFLICT" });
         }
       }
-      let verificationRecord = null;
-      if (centralVerify) {
-        const verifiedCommit = await tryGitAsync(landingWt, ["rev-parse", "HEAD"]);
-        const verification = await runBatchVerify(landingWt, verifiedCommit);
-        if (!verification.ok) {
-          const detail = `central verification ${verification.status}` + (verification.exitCode !== null ? ` (exit ${verification.exitCode})` : "") + (verification.error ? `: ${verification.error}` : "");
-          const record = { ...verification, verifiedCommit, landedSha: null, evidencePath: null, persistedToRepo: false };
-          recordVerificationFailure(record);
-          sprint.integration = { ...(sprint.integration ?? {}), lastLandError: detail.slice(-700), lastLandAttemptAt: Date.now() };
-          persist?.();
-          throw Object.assign(new Error(`${detail}: ${String(verification.outputTail || "").slice(-500)}`), { code: "SPRINT_LAND_VERIFY_FAILED", details: { verification: record } });
-        }
-        let evidencePath = null;
-        try {
-          evidencePath = await writeVerificationEvidence(landingWt, verification);
-        } catch (err) {
-          recordCentralVerification(sprint, { ...verification, verifiedCommit, evidencePath: null, persistedToRepo: false, landedSha: null, evidenceError: String(err?.message ?? err).slice(-300) });
-          persist?.();
-          throw err;
-        }
-        const evidenceCommit = await tryGitAsync(landingWt, ["rev-parse", "HEAD"]);
-        verificationRecord = { ...verification, verifiedCommit, evidencePath, evidenceCommit, persistedToRepo: true, landedSha: null };
-      } else if (verifyCommand) {
+      if (verifyCommand) {
         const v = await runProcessAsync("/bin/sh", ["-c", verifyCommand], { cwd: landingWt, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 });
         if (!v.ok) {
           throw Object.assign(new Error(`land verify failed (exit ${v.status}): ` + String((v.stderr || "") + "\n" + (v.stdout || "")).trim().slice(-600)), { code: "SPRINT_LAND_VERIFY_FAILED" });
@@ -2532,46 +2634,48 @@ async function landIntegrationUnlocked({ sprint, persist, remote = "gitee", push
       }
       const head = await tryGitAsync(landingWt, ["rev-parse", "HEAD"]);
       const landedAt = Date.now();
-      if (centralVerify) {
-        if (verificationRecord) {
-          verificationRecord.landedSha = head;
-          verificationRecord.landedAt = landedAt;
-          recordCentralVerification(sprint, verificationRecord);
-        }
-        const verifier = verificationRecord?.verifier ?? null;
-        const runUrl = verifier?.runUrl ?? verifier?.run_url ?? null;
-        const conclusion = verifier?.conclusion ?? null;
-        applyBatchGates(true, "passed", `central verification passed${runUrl ? `: ${runUrl}` : ""}${conclusion ? ` (${conclusion})` : ""}`);
-        for (const id of batchPacketIds) {
-          const p = packetById(id);
-          if (p && p.status === "integrated") {
-            p.landedAt = p.landedAt ?? landedAt;
-            p.landedSha = p.landedSha ?? head;
-          }
-        }
-      } else {
-        for (const p of sprint.packets) {
-          if (p.status === "integrated") {
-            p.landedAt = p.landedAt ?? landedAt;
-            p.landedSha = p.landedSha ?? head;
-          }
-        }
-      }
+      const integrationHead = (await tryGitAsync(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`])) || sprint.integration?.head || releaseSha || null;
+      const releaseRecord = {
+        releaseId: gate.approval?.id ?? `rel-${landedAt}`,
+        approvedBy: gate.approval?.approvedBy ?? null,
+        approvedAt: gate.approval?.approvedAt ?? null,
+        ciRunId: gate.ciRun?.id ?? null,
+        ciProvider: gate.ciRun?.provider ?? null,
+        ciRunUrl: gate.ciRun?.runUrl ?? null,
+        ciWorkflow: gate.ciRun?.workflow ?? null,
+        ciSha: gate.ciRun?.sha ?? null,
+        integrationShaAtRelease: releaseSha,
+        landedSha: head,
+        landedAt,
+        landedRemote: remote,
+      };
+      sprint.releases = (Array.isArray(sprint.releases) ? sprint.releases : []).map((r) =>
+        gate.approval && r.id === gate.approval.id ? { ...r, ...releaseRecord, id: r.id } : r);
+      sprint.lastRelease = releaseRecord;
       sprint.integration = {
         ...(sprint.integration ?? {}),
         branch: integrationBranch,
         worktree: integrationWt,
-        ...(centralVerify ? { centralVerify } : {}),
-        head: (await tryGitAsync(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`])) || sprint.integration?.head || null,
+        head: integrationHead,
+        headSha: integrationHead,
         landedSha: head,
         landedAt,
         landedRemote: remote,
         updatedAt: landedAt,
         lastLandError: null,
       };
+      for (const p of sprint.packets) {
+        if (p.status === "integrated" || p.workflowState === "integrated" || p.workflowState === "ci_passed" || p.workflowState === "awaiting_release") {
+          p.landedAt = p.landedAt ?? landedAt;
+          p.landedSha = p.landedSha ?? head;
+          try {
+            transitionPacketWorkflow(p, "landed", { actor: "release", reason: "release approved and landed to main", evidence: { releaseId: releaseRecord.releaseId, landedSha: head, ciRunId: releaseRecord.ciRunId, ciSha: releaseRecord.ciSha } });
+          } catch { p.workflowState = "landed"; }
+        }
+      }
       await dropLanding();
       persist();
-      return { ok: true, pushed: true, remote, head, ...(verificationRecord ? { verification: verificationRecord } : {}) };
+      return { ok: true, pushed: true, remote, head, landedSha: head, release: releaseRecord };
     } catch (err) {
       await dropLanding();
       throw err;
@@ -3188,15 +3292,14 @@ function runWaiveDocument({ flags }) {
 
 async function runIntegrate({ flags, deps = {} }) {
   const sprint = loadRecordOrThrow(flags);
+  const env = deps.env ?? process.env;
   const dir = flags.dir ? path.resolve(flags.dir) : null;
   const persist = () => saveSprintRecord(sprint, { dir: dir ?? null });
-  if (!sprint.worktreeRoot) sprint.worktreeRoot = path.join(dir ?? sprintStoreDir(process.env), sprint.sprintId);
+  if (!sprint.worktreeRoot) sprint.worktreeRoot = path.join(dir ?? sprintStoreDir(env), sprint.sprintId);
   const integrationBranch = flags.branch ? String(flags.branch) : sprintIntegrationBranch(sprint.sprintId);
-  const integrationWt = prepareIntegrationWorktree({ sprint, integrationBranch });
+  const integrationWt = prepareIntegrationWorktree({ sprint, integrationBranch, env });
   const only = flags.only ? new Set(String(flags.only).split(",").map((s) => s.trim()).filter(Boolean)) : null;
-  const modeExec = sprint.modeSnapshot?.execution ?? sprint.modePlugin?.execution ?? {};
-  const centralVerify = resolveCentralVerify({ modeExecution: modeExec, flags, sprintIntegration: sprint.integration });
-  const verifyCommand = centralVerify ? null : (flags["verify-command"] ?? sprint.integration?.verifyCommand ?? null);
+  const verifyCommand = flags["verify-command"] ?? sprint.integration?.verifyCommand ?? null;
   const timeoutMs = intFlag(flags["timeout-ms"], "timeout-ms", { min: 1000, max: 3600000, fallback: 600000 });
   const method = sprint.modeSnapshot?.method ?? sprint.modePlugin?.method ?? null;
   const targets = sprint.packets.filter((p) => {
@@ -3207,7 +3310,7 @@ async function runIntegrate({ flags, deps = {} }) {
       || (p.status === "verify_failed" && !hasBlockingGateFailures(p));
     return eligible && p.branch && p.commitSha;
   });
-  const results = integrateTargetPackets({ sprint, targets, persist, integrationWt, integrationBranch, verifyCommand, timeoutMs, centralVerify });
+  const results = integrateTargetPackets({ sprint, targets, persist, integrationWt, integrationBranch, verifyCommand, timeoutMs });
   for (const packet of targets) {
     if (packet.worktreeCleanupPending) {
       packet.worktreeCleanupPending = false;
@@ -3239,7 +3342,6 @@ async function runIntegrate({ flags, deps = {} }) {
     worktree: integrationWt,
     head,
     integrated: results.filter((r) => r.status === "integrated").length,
-    ...(centralVerify ? { centralVerifyPending: true, centralVerify: { command: centralVerify.command, timeoutMs: centralVerify.timeoutMs, batchSize: centralVerify.batchSize } } : {}),
     results,
     stats: summarizeSprintPackets(sprint.packets),
   };
@@ -3275,14 +3377,23 @@ function cleanupSprintRecord(sprint, { dir = null, env = process.env } = {}) {
     keep.set(path.resolve(packet.worktree), packet);
   }
   const wbRoot = path.join(sprint.worktreeRoot, "workbenches");
+  const cleanupDispatchDir = sprint.integrationLease?.storeDir || sprint.dispatchDir || resolveSlotDispatchDir(env);
   if (fs.existsSync(wbRoot)) {
     for (const name of fs.readdirSync(wbRoot)) {
-      if (name === "integration" || name === "landing") continue;
       const full = path.join(wbRoot, name);
       if (keep.has(path.resolve(full))) continue;
-      try { fs.rmSync(full, { recursive: true, force: true }); removed += 1; } catch { /* ignore */ }
+      try {
+        if (fs.existsSync(full)) {
+          const r = spawnSync("git", ["-C", sprint.repoRoot, "worktree", "remove", "--force", full], { encoding: "utf8", timeout: 120000 });
+          if (r.status !== 0 && fs.existsSync(full)) fs.rmSync(full, { recursive: true, force: true });
+        }
+        removed += 1;
+      } catch { /* ignore */ }
+      try { releaseLease({ dispatchDir: cleanupDispatchDir, worktree: full }); } catch { /* ignore */ }
     }
   }
+  try { releaseLease({ dispatchDir: cleanupDispatchDir, worktree: path.join(wbRoot, "integration") }); } catch { /* ignore */ }
+  try { releaseLease({ dispatchDir: cleanupDispatchDir, worktree: path.join(wbRoot, "landing") }); } catch { /* ignore */ }
   tryGit(sprint.repoRoot, ["worktree", "prune"], { timeout: 30000 });
   persist();
   return { sprintId: sprint.sprintId, removed };
@@ -3324,20 +3435,11 @@ async function runLand({ flags, deps = {} }) {
   if (!sprint.worktreeRoot) sprint.worktreeRoot = path.join(dir ?? sprintStoreDir(process.env), sprint.sprintId);
   const remote = String(flags.remote ?? flags["land-remote"] ?? "gitee");
   const push = !flags["no-push"];
+  const env = deps.env ?? process.env;
+  const governance = governanceOfSprint(sprint, env);
   const timeoutMs = intFlag(flags["timeout-ms"], "timeout-ms", { min: 1000, max: 3600000, fallback: 600000 });
-  const modeExec = sprint.modeSnapshot?.execution ?? sprint.modePlugin?.execution ?? {};
-  const centralVerify = resolveCentralVerify({ modeExecution: modeExec, flags, sprintIntegration: sprint.integration });
   try {
-    const res = await landIntegration({
-      sprint,
-      persist,
-      remote,
-      push,
-      verifyCommand: centralVerify ? null : (flags["verify-command"] ?? sprint.integration?.verifyCommand ?? null),
-      timeoutMs,
-      centralVerify,
-      env: deps.env ?? process.env,
-    });
+    const res = await landIntegration({ sprint, persist, remote, push, verifyCommand: flags["verify-command"] ?? null, timeoutMs, governance, env });
     return { ...res, sprintId: sprint.sprintId };
   } catch (err) {
     sprint.integration = { ...(sprint.integration ?? {}), lastLandError: String(err?.message ?? err).slice(-700), lastLandAttemptAt: Date.now() };
@@ -3345,6 +3447,214 @@ async function runLand({ flags, deps = {} }) {
     persist();
     throw err;
   }
+}
+
+async function ensureIntegrationWorktreeForCi({ sprint, env }) {
+  const integrationBranch = sprint.integration?.branch || sprintIntegrationBranch(sprint.sprintId);
+  let worktree = integrationWorktreeDir(sprint);
+  if (!worktree || !fs.existsSync(worktree) || !tryGit(worktree, ["rev-parse", "--is-inside-work-tree"])) {
+    worktree = await prepareIntegrationWorktreeAsync({ sprint, integrationBranch, env });
+  }
+  const head = tryGit(worktree, ["rev-parse", "HEAD"]);
+  if (!head) throw Object.assign(new Error("cannot resolve integration worktree HEAD"), { code: "CI_SHA_MISSING" });
+  const recorded = integrationHeadSha(sprint);
+  if (recorded && recorded !== head) {
+    throw Object.assign(new Error(`integration worktree HEAD ${head.slice(0, 12)} does not match recorded integration head ${recorded.slice(0, 12)}; re-run integrate before CI`), {
+      code: "CI_HEAD_MISMATCH",
+      details: { worktreeHead: head, recordedHead: recorded },
+    });
+  }
+  sprint.integration = {
+    ...(sprint.integration ?? {}),
+    head,
+    headSha: head,
+    mergeSha: sprint.integration?.mergeSha || head,
+    worktree,
+    branch: integrationBranch,
+    updatedAt: Date.now(),
+  };
+  return { worktree, head };
+}
+
+async function runCi({ flags, deps = {} }) {
+  const env = deps.env ?? process.env;
+  const sprint = loadRecordOrThrow(flags);
+  const dir = flags.dir ? path.resolve(flags.dir) : null;
+  const persist = () => saveSprintRecord(sprint, { dir: dir ?? (sprint._recordDir ?? null) });
+  if (!sprint.worktreeRoot) sprint.worktreeRoot = path.join(dir ?? sprintStoreDir(env), sprint.sprintId);
+  let integrationInfo;
+  try {
+    integrationInfo = await ensureIntegrationWorktreeForCi({ sprint, env });
+  } catch (err) {
+    throw err;
+  }
+  const governance = governanceOfSprint(sprint, env);
+  if (governance?.release?.mode === "none" && !flags.provider) {
+    throw Object.assign(new Error("this workflow has release.mode=none; batch CI/release is not applicable"), { code: "RELEASE_NOT_ALLOWED" });
+  }
+  const configuredProvider = governance?.verification?.ciProvider ?? "local";
+  const provider = String(flags.provider ?? configuredProvider).trim() || configuredProvider;
+  const timeoutMs = intFlag(flags["timeout-ms"], "timeout-ms", { min: 1000, max: 7200000, fallback: 3600000 });
+  const verifyCommand = flags["verify-command"] ?? sprint.integration?.verifyCommand ?? sprint.verifyCommand ?? null;
+  if (verifyCommand) sprint.integration = { ...(sprint.integration ?? {}), verifyCommand };
+  const modeExec = sprint.modeSnapshot?.execution ?? sprint.modePlugin?.execution ?? {};
+  const centralVerify = resolveCentralVerify({ modeExecution: modeExec, flags, sprintIntegration: sprint.integration });
+  let outcome;
+  if (provider === "github-actions" && centralVerify && !flags.workflow) {
+    // Fast-sprint and other centralVerify modes run one GitHub Actions preview
+    // gate for the whole batch (public snapshot -> preview branch -> workflow).
+    // Evidence is recorded as a tide-ci-run/1 receipt bound to the exact
+    // integration SHA, so the explicit release gate can verify it.
+    const sha = integrationHeadSha(sprint);
+    const batchId = `${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${String(sha || "head").slice(0, 7)}`;
+    const packetIds = (sprint.packets ?? []).filter((p) => p.status === "integrated" && !p.landedAt && !p.landedSha).map((p) => p.id);
+    const verifyRunner = deps.runCentralVerify ?? runCentralVerify;
+    const verification = await verifyRunner({
+      sprintId: sprint.sprintId,
+      batchId,
+      packetIds,
+      worktree: integrationInfo.worktree,
+      verifiedCommit: sha,
+      command: centralVerify.command,
+      timeoutMs: centralVerify.timeoutMs ?? timeoutMs,
+      env,
+    });
+    const verifier = verification?.verifier ?? null;
+    const ok = Boolean(verification?.ok);
+    const outputText = [verification?.outputTail, verification?.error, verifier ? JSON.stringify(verifier) : ""].filter(Boolean).join("\n");
+    const entry = appendCiRun(sprint, {
+      provider: "github-actions",
+      sha,
+      integrationSha: sha,
+      workflow: flags.workflow ?? "tide-sprint-verify.yml",
+      command: centralVerify.command,
+      runId: verifier?.runId ?? null,
+      runUrl: verifier?.runUrl ?? null,
+      status: ok ? "passed" : "failed",
+      conclusion: verifier?.conclusion ?? verification?.status ?? null,
+      exitCode: verification?.exitCode ?? null,
+      startedAt: verification?.startedAt ?? null,
+      finishedAt: verification?.finishedAt ?? null,
+      logTail: outputText.slice(-4000),
+      error: ok ? null : { code: verification?.timedOut ? "CI_TIMEOUT" : "CI_FAILED", message: String(verifier?.error?.message ?? verification?.error ?? `central verification ${verification?.status ?? "failed"}`).slice(-500) },
+    });
+    const existingVerifications = Array.isArray(sprint.integration?.verifications) ? sprint.integration.verifications : [];
+    sprint.integration = { ...(sprint.integration ?? {}), verifications: [...existingVerifications, { ...verification, batchId: verification?.batchId ?? batchId, verifiedCommit: verification?.verifiedCommit ?? sha }].slice(-50) };
+    outcome = { ok, run: entry, error: entry.error, verification };
+  } else if (provider === "github-actions") {
+    const runner = deps.runGithubActionsCi ?? runGithubActionsCi;
+    const pollMs = Math.max(100, Number(env.TIDE_CI_POLL_MS ?? 5000) || 5000);
+    outcome = await runner(sprint, {
+      workflow: flags.workflow ?? null,
+      ref: flags.ref ?? null,
+      remote: flags.remote ?? sprint.integration?.ciRemote ?? sprint.integration?.landRemote ?? "origin",
+      repoDir: integrationInfo.worktree,
+      timeoutMs,
+      pollMs,
+      wait: flags.observe !== true,
+      env,
+    });
+  } else if (provider === "local") {
+    const runner = deps.runLocalCi ?? runLocalCi;
+    outcome = await runner(sprint, { command: verifyCommand, cwd: integrationInfo.worktree, timeoutMs, env });
+  } else {
+    throw Object.assign(new Error(`unsupported CI provider: ${provider} (use github-actions or local)`), { code: "CI_PROVIDER_UNSUPPORTED", details: { provider } });
+  }
+  persist();
+  const gate = evaluateReleaseGate(sprint, governance);
+  return {
+    ok: Boolean(outcome?.ok),
+    sprintId: sprint.sprintId,
+    provider,
+    workflow: outcome?.run?.workflow ?? flags.workflow ?? null,
+    sha: integrationHeadSha(sprint),
+    ciRun: outcome?.run ?? null,
+    error: outcome?.error ?? null,
+    releaseGate: gate,
+    nextAction: !outcome?.ok
+      ? null
+      : (gate.ok ? "ready for release: facet sprint release --id <sprintId> --approve --by <name> (or land with --land)"
+        : `facet sprint release --id ${sprint.sprintId} --approve --by <name>`),
+  };
+}
+
+async function runRelease({ flags, deps = {} }) {
+  const env = deps.env ?? process.env;
+  const sprint = loadRecordOrThrow(flags);
+  const dir = flags.dir ? path.resolve(flags.dir) : null;
+  const persist = () => saveSprintRecord(sprint, { dir: dir ?? (sprint._recordDir ?? null) });
+  if (!sprint.worktreeRoot) sprint.worktreeRoot = path.join(dir ?? sprintStoreDir(env), sprint.sprintId);
+  const governance = governanceOfSprint(sprint, env);
+  const before = evaluateReleaseGate(sprint, governance);
+  if (!flags.approve) {
+    return {
+      ok: true,
+      sprintId: sprint.sprintId,
+      released: false,
+      checkedOnly: true,
+      gate: before,
+      releaseState: summarizeReleaseState(sprint, governance),
+    };
+  }
+  const by = String(flags.by ?? "").trim();
+  if (!by) throw Object.assign(new Error("facet sprint release --approve requires --by <approver>"), { code: "RELEASE_APPROVER_REQUIRED" });
+  // Apart from the approval itself, all release prerequisites must already be
+  // satisfied before an approval can be recorded. This enforces `ci` -> `release`.
+  const blockingBeforeApproval = before.errors.filter((e) => e.code !== "RELEASE_APPROVAL_REQUIRED");
+  if (blockingBeforeApproval.length) {
+    throw Object.assign(new Error(`release gate blocked (${blockingBeforeApproval[0].code}): ${blockingBeforeApproval.map((e) => e.message).join("; ")}`), {
+      code: "RELEASE_GATE_REQUIRED",
+      details: { gate: before },
+    });
+  }
+  const approvalRes = recordReleaseApproval(sprint, {
+    by,
+    note: flags.note ?? "",
+    ciRun: before.ciRun,
+    sha: integrationHeadSha(sprint),
+  });
+  if (!approvalRes.ok) throw Object.assign(new Error(approvalRes.error.message), { code: approvalRes.error.code });
+  sprint.releaseApprovalLog = [...(Array.isArray(sprint.releaseApprovalLog) ? sprint.releaseApprovalLog : []), {
+    at: Date.now(), releaseId: approvalRes.approval.id, approvedBy: by, note: approvalRes.approval.note ?? null, sha: approvalRes.approval.sha, ciRunId: approvalRes.approval.ciRunId ?? null,
+  }].slice(-50);
+  persist();
+  const afterApproval = evaluateReleaseGate(sprint, governance);
+  if (!afterApproval.ok) {
+    throw Object.assign(new Error(`release gate incomplete after approval (${afterApproval.code}): ${afterApproval.errors.map((e) => e.message).join("; ")}`), {
+      code: "RELEASE_GATE_REQUIRED",
+      details: { gate: afterApproval },
+    });
+  }
+  let landResult = null;
+  if (flags.land) {
+    const timeoutMs = intFlag(flags["timeout-ms"], "timeout-ms", { min: 1000, max: 3600000, fallback: 600000 });
+    landResult = await landIntegration({
+      sprint,
+      persist,
+      remote: String(flags.remote ?? flags["land-remote"] ?? "gitee"),
+      push: true,
+      verifyCommand: flags["verify-command"] ?? null,
+      timeoutMs,
+      governance,
+      env,
+    });
+  }
+  persist();
+  return {
+    ok: true,
+    sprintId: sprint.sprintId,
+    released: Boolean(landResult),
+    approval: approvalRes.approval,
+    gate: evaluateReleaseGate(sprint, governance),
+    ...(landResult ? { landed: landResult } : { nextAction: `facet sprint land --id ${sprint.sprintId} --remote ${String(flags.remote ?? flags["land-remote"] ?? "gitee")}` }),
+  };
+}
+
+function runWorktreeSweep({ flags, deps = {} }) {
+  const env = deps.env ?? process.env;
+  const dispatchDir = resolveSlotDispatchDir(env);
+  const report = sweepOrphanLeases({ dispatchDir, removeWorktrees: !flags["keep-worktrees"] });
+  return { ok: true, sprintId: null, command: "worktree sweep", dispatchDir, ...report, summary: leaseSweepSummary(dispatchDir) };
 }
 
 async function runLoop({ flags, deps = {} }) {
@@ -3375,14 +3685,12 @@ async function runLoop({ flags, deps = {} }) {
   const autoIntegrate = !flags["no-auto-integrate"];
   const recordForMode = existing ?? readSprintRecord(id, { dir, env });
   const modeExec = recordForMode?.modeSnapshot?.execution ?? recordForMode?.modePlugin?.execution ?? {};
-  const autoLand = autoIntegrate && !flags["no-auto-land"] && (flags["auto-land"] !== undefined ? Boolean(flags["auto-land"]) : Boolean(modeExec.autoLand));
-  const landRemote = String(flags["land-remote"] ?? flags.remote ?? modeExec.landRemote ?? "gitee");
-  const effectiveFlags = { ...flags, id, "auto-integrate": autoIntegrate, ...(autoLand ? { "auto-land": true, "land-remote": landRemote } : {}), ...(modeExec.harness && flags.harness === undefined ? { harness: modeExec.harness } : {}), ...(modeExec.timeoutMs != null && flags["timeout-ms"] === undefined ? { "timeout-ms": String(modeExec.timeoutMs) } : {}) };
+  const effectiveFlags = { ...flags, id, "auto-integrate": autoIntegrate, ...(modeExec.harness && flags.harness === undefined ? { harness: modeExec.harness } : {}), ...(modeExec.timeoutMs != null && flags["timeout-ms"] === undefined ? { "timeout-ms": String(modeExec.timeoutMs) } : {}) };
   const result = await runRun({ flags: effectiveFlags, deps });
   // If a previous runner died after committing packets but before integrating
-  // them (or after integrating but before landing), finish that work now.
+  // them, finish integration now. Landing main is never automatic: it requires
+  // `facet sprint ci` evidence plus an explicit `facet sprint release` approval.
   let postIntegrate = null;
-  let postLand = null;
   const latest = readSprintRecord(id, { dir, env });
   const latestMethod = latest?.modeSnapshot?.method ?? latest?.modePlugin?.method ?? null;
   const awaiting = (latest?.packets ?? []).filter((p) => (
@@ -3394,33 +3702,12 @@ async function runLoop({ flags, deps = {} }) {
     )
   ) && p.branch && p.commitSha);
   if (autoIntegrate && awaiting.length) {
-    const integrateOut = await runIntegrate({ flags: { ...flags, id, "auto-integrate": autoIntegrate }, deps });
+    const integrateOut = await runIntegrate({ flags: { ...flags, id, "auto-integrate": autoIntegrate, "verify-command": flags["verify-command"] ?? latest?.integration?.verifyCommand ?? undefined }, deps });
     postIntegrate = { integrated: integrateOut.integrated, results: integrateOut.results };
-    if (autoLand && !result?.landFailedThisRun) {
-      const afterIntegrate = readSprintRecord(id, { dir, env });
-      const anyIntegrated = (afterIntegrate?.packets ?? []).some((p) => p.status === "integrated" && !p.landedAt);
-      if (anyIntegrated && hasNewUnlandedSinceLandFailure(afterIntegrate)) {
-        try {
-          const landOut = await runLand({ flags: { ...flags, id, remote: landRemote }, deps });
-          postLand = { head: landOut.head, remote: landOut.remote, pushed: landOut.pushed };
-        } catch (err) {
-          postLand = { error: String(err?.message ?? err) };
-        }
-      }
-    }
-  } else if (autoLand && result && !result.systemicPause && !result.lowDisk && !result.landFailedThisRun) {
-    const afterRun = readSprintRecord(id, { dir, env });
-    if (afterRun?.packets?.some((p) => p.status === "integrated" && !p.landedAt) && hasNewUnlandedSinceLandFailure(afterRun)) {
-      try {
-        const landOut = await runLand({ flags: { ...flags, id, remote: landRemote }, deps });
-        postLand = { head: landOut.head, remote: landOut.remote, pushed: landOut.pushed };
-      } catch (err) {
-        postLand = { error: String(err?.message ?? err) };
-      }
-    }
   }
   const finalRecord = readSprintRecord(id, { dir, env });
   const finalName = finalRecord ? resolveSprintName(finalRecord) : null;
+  const finalGate = finalRecord ? evaluateReleaseGate(finalRecord, governanceOfSprint(finalRecord, env)) : null;
   return {
     ...result,
     mode: "loop",
@@ -3432,7 +3719,10 @@ async function runLoop({ flags, deps = {} }) {
     reusedPlan: Boolean(existing),
     stats: finalRecord?.stats ?? result.stats,
     postIntegrate,
-    postLand,
+    releaseGate: finalGate,
+    nextAction: finalGate && !finalGate.ok && finalGate.code === "RELEASE_CI_REQUIRED" || finalGate?.code === "RELEASE_CI_SHA_MISMATCH" || finalGate?.code === "RELEASE_CI_NOT_PASSED"
+      ? "facet sprint ci --id " + id
+      : (finalGate && !finalGate.ok && finalGate.code === "RELEASE_APPROVAL_REQUIRED" ? `facet sprint release --id ${id} --approve --by <name>` : null),
   };
 }
 
@@ -3444,6 +3734,14 @@ export async function sprintMain(argv = [], deps = {}) {
     const cmd = String(positional[0] ?? (flags.help ? "help" : "")).trim();
     if (!cmd || cmd === "help" || flags.help) {
       outputJson({ ok: true, usage: USAGE }, log);
+      return 0;
+    }
+    if (positional[0] === "worktree") {
+      if (String(positional[1] ?? "") !== "sweep" || positional.length > 2) {
+        throw Object.assign(new Error("usage: facet sprint worktree sweep [--json]"), { code: "USAGE" });
+      }
+      const result = runWorktreeSweep({ flags, deps });
+      outputJson(result, log);
       return 0;
     }
     if (positional.length > 1) throw Object.assign(new Error("unexpected positional arguments for sprint " + cmd), { code: "USAGE" });
@@ -3466,6 +3764,8 @@ export async function sprintMain(argv = [], deps = {}) {
     else if (cmd === "waive-document") result = runWaiveDocument({ flags });
     else if (cmd === "judge") result = await runJudge({ flags, deps });
     else if (cmd === "integrate") result = await runIntegrate({ flags, deps });
+    else if (cmd === "ci") result = await runCi({ flags, deps });
+    else if (cmd === "release") result = await runRelease({ flags, deps });
     else if (cmd === "land") result = await runLand({ flags, deps });
     else throw Object.assign(new Error("unknown sprint subcommand: " + cmd), { code: "USAGE" });
     outputJson(result, log);
