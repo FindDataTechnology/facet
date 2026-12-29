@@ -393,13 +393,6 @@
       "kind": "create",
       "method": "POST",
       "path": "/api/knowledge/pages/{id}/artifacts"
-    },
-    {
-      "name": "delete-api-knowledge-pages-id-267e72",
-      "title": "DELETE /api/knowledge/pages/{id}/artifacts/:sha256",
-      "kind": "delete",
-      "method": "DELETE",
-      "path": "/api/knowledge/pages/{id}/artifacts/:sha256"
     }
   ],
   "roles": [

@@ -277,9 +277,6 @@ const openSession = deps.openSession ?? ((task, meta = {}) => {
           config: deps.harnessConfig ?? null,
           acp: deps.acp ?? null,
           attempt: meta?.attempt ?? 1,
-          workStore: store,
-          workSpace: space,
-          workNode: node ?? null,
           ...(deps.harnessLayerStore ? { harnessLayerStore: deps.harnessLayerStore } : {}),
         });
       });
