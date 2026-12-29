@@ -23,6 +23,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { scanRepoGaps } from "../../lib/goal-loop-scanner.js";
 import { facetHarnessName } from "../../lib/harness-alias.js";
+import { resolveSlotTarget, resolveSprintCapacityLimit } from "../../lib/tide-concurrency.js";
 import { DEFAULT_DEV_MODE_ID, listDevModes, loadDevModeSnapshot, summarizeDevMode } from "../../lib/development-modes.js";
 import { recommendDevModes } from "../../lib/development-mode-recommend.js";
 import { loadModeHistory, loadModeHistoryRecords } from "../../lib/development-mode-stats.js";
@@ -94,7 +95,7 @@ const USAGE = [
   "facet sprint plan --repo . [--mode fast-sprint|recommend|none] [--goal \"...\"] [--limit 18] [--capacity 18] [--blueprint name] [--domain d] [--include-changes] [--include-planned] [--retry-failed] [--id id] [--name label] [--dir dir] [--out sprint.json]",
   "facet sprint list [--dir dir]",
   "facet sprint show --id sprintId [--dir dir]",
-  "facet sprint run --id sprintId [--capacity 1..18] [--harness doubao-acp] [--only pkt-001,pkt-002] [--force] [--auto-integrate] [--auto-land] [--land-remote gitee] [--verify-command '...'] [--timeout-ms 1800000] [--dir dir]",
+  "facet sprint run --id sprintId [--capacity 1..TIDE_SLOT_TARGET] [--harness doubao-acp] [--only pkt-001,pkt-002] [--force] [--auto-integrate] [--auto-land] [--land-remote gitee] [--verify-command '...'] [--timeout-ms 1800000] [--dir dir]",
   "facet sprint loop [--repo .] [--mode fast-sprint|recommend|none] [--limit 200] [--capacity 18] [--harness doubao-acp] [--id id] [--name label] [--include-changes] [--include-planned] [--retry-failed] [--no-auto-integrate] [--no-auto-land] [--land-remote gitee] [--verify-command '...'] [--dir dir]",
   "facet sprint status --id sprintId [--dir dir]",
   "facet sprint recover --id sprintId [--dir dir]",
@@ -488,7 +489,9 @@ export function runPlan({ flags, deps = {} }) {
   const modeSnapshot = modeResolution.snapshot;
   const planning = modeSnapshot?.planning ?? {};
   const strategy = workstream?.strategy ?? modeSnapshot?.orchestration?.strategy ?? "batch";
-  const capacity = intFlag(flags.capacity, "capacity", { min: 1, max: 18, fallback: strategy === "per-item" ? 1 : (workstream?.maxSlots ?? planning.capacity ?? 18) });
+  const capacityLimit = resolveSprintCapacityLimit(env);
+  const defaultCapacity = strategy === "per-item" ? 1 : (workstream?.maxSlots ?? planning.capacity ?? capacityLimit);
+  const capacity = intFlag(flags.capacity, "capacity", { min: 1, max: capacityLimit, fallback: Math.max(1, Math.min(capacityLimit, Number(defaultCapacity) || capacityLimit)) });
   const limit = intFlag(flags.limit, "limit", { min: 1, max: 200, fallback: workstream?.maxItems ?? (strategy === "per-item" ? 1 : (planning.limit ?? capacity)) });
   const dir = flags.dir ? path.resolve(flags.dir) : sprintStoreDir(env);
   const policy = flags["include-planned"]
@@ -534,6 +537,7 @@ export function runPlan({ flags, deps = {} }) {
     capacity,
     sprintId,
     baseSha,
+    env,
     scanStats: scan.stats,
     filters: scan.filters,
     worktreeRoot,
@@ -560,7 +564,7 @@ export function runPlan({ flags, deps = {} }) {
     sprint.modeLabel = workstream.label;
     sprint.orchestration = workstream.modeSnapshot?.orchestration ?? modeSnapshot?.orchestration ?? null;
     sprint.globalSlotPool = true;
-    sprint.slotPoolLimit = 18;
+    sprint.slotPoolLimit = resolveSlotTarget(env);
   }
   let recordPath = null;
   if (!flags["dry-run"]) {
@@ -856,6 +860,43 @@ async function defaultTurn({ sprint, packet, harness, timeoutMs, prompt, resume,
   }
   if (!out.result && out.ok) out.result = { ok: false, text: out.stdout.slice(-600) };
   return out;
+}
+
+function usageNumberOf(usage, keys) {
+  if (!usage || typeof usage !== "object") return null;
+  for (const key of keys) {
+    const value = Number(usage[key]);
+    if (Number.isFinite(value) && value >= 0) return value;
+  }
+  return null;
+}
+
+/** Accumulate per-packet turn count/duration and harness-reported token/cost usage. */
+function recordTurnUsage(packet, outcome, durationMs) {
+  const prev = packet.usage && typeof packet.usage === "object" ? packet.usage : {};
+  const source = outcome?.session?.result?.usage ?? outcome?.session?.result?.turnUsage ?? outcome?.session?.usage ?? outcome?.usage ?? null;
+  const input = usageNumberOf(source, ["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"]);
+  const output = usageNumberOf(source, ["outputTokens", "output_tokens", "completionTokens", "completion_tokens"]);
+  const total = usageNumberOf(source, ["totalTokens", "total_tokens"]) ?? (input !== null || output !== null ? (input ?? 0) + (output ?? 0) : null);
+  const cost = usageNumberOf(source, ["costUsd", "cost_usd", "totalCostUsd", "total_cost_usd"]);
+  const next = {
+    turns: (Number(prev.turns) || 0) + 1,
+    durationMs: (Number(prev.durationMs) || 0) + Math.max(0, Number(durationMs) || 0),
+    inputTokens: (Number(prev.inputTokens) || 0) + (input ?? 0),
+    outputTokens: (Number(prev.outputTokens) || 0) + (output ?? 0),
+    totalTokens: (Number(prev.totalTokens) || 0) + (total ?? 0),
+    updatedAt: Date.now(),
+  };
+  if (input !== null || output !== null || total !== null) next.usageReported = true;
+  else if (prev.usageReported) next.usageReported = true;
+  if (cost !== null) {
+    next.costUsd = (Number(prev.costUsd) || 0) + cost;
+    next.costBasis = typeof source?.costBasis === "string" && source.costBasis ? source.costBasis : (typeof source?.cost_basis === "string" && source.cost_basis ? source.cost_basis : (prev.costBasis ?? "harness"));
+  } else if (prev.costUsd !== undefined) {
+    next.costUsd = prev.costUsd;
+    if (prev.costBasis) next.costBasis = prev.costBasis;
+  }
+  packet.usage = next;
 }
 
 function dirtyEntries(worktree) {
@@ -1218,6 +1259,7 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
           const firstPrompt = resumingInterrupted && priorSession && idx === initialStageIndex ? "继续" : fullPrompt;
           const outcome = await executeTurnFlow({ firstPrompt, fullPrompt });
           if (outcome.kind === "requeue") return requeueSystemic(outcome.errText);
+          recordTurnUsage(packet, outcome, Date.now() - stageStartedAt);
           if (outcome.kind === "stop") {
             packet.status = outcome.status;
             packet.lastError = outcome.error;
@@ -1297,8 +1339,10 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
       const fullPrompt = buildPacketPrompt(packet, { sprint });
       const priorSession = packet.sessionId || readSessionFile(packet.worktree);
       const firstPrompt = resumingInterrupted && priorSession ? "继续" : fullPrompt;
+      const turnStartedAt = Date.now();
       const outcome = await executeTurnFlow({ firstPrompt, fullPrompt });
       if (outcome.kind === "requeue") return requeueSystemic(outcome.errText);
+      recordTurnUsage(packet, outcome, Date.now() - turnStartedAt);
       if (outcome.kind === "stop") {
         packet.status = outcome.status;
         packet.lastError = outcome.error;
@@ -1364,7 +1408,8 @@ async function runRun({ flags, deps = {} }) {
   if (!sprint.worktreeRoot) sprint.worktreeRoot = path.join(dir ?? sprintStoreDir(env), sprint.sprintId);
   const modeExec = sprint.modeSnapshot?.execution ?? sprint.modePlugin?.execution ?? {};
   const runMethod = sprint.modeSnapshot?.method ?? sprint.modePlugin?.method ?? null;
-  const capacity = intFlag(flags.capacity, "capacity", { min: 1, max: 18, fallback: sprint.capacity ?? 18 });
+  const capacityLimit = resolveSprintCapacityLimit(env);
+  const capacity = intFlag(flags.capacity, "capacity", { min: 1, max: capacityLimit, fallback: Math.max(1, Math.min(capacityLimit, Number(sprint.capacity) || capacityLimit)) });
   const harnessRequested = String(flags.harness ?? modeExec.harness ?? "doubao-acp").trim();
   const harness = facetHarnessName(harnessRequested);
   const timeoutMs = intFlag(flags["timeout-ms"], "timeout-ms", { min: 1000, max: 7200000, fallback: modeExec.timeoutMs ?? 1800000 });
@@ -1476,9 +1521,10 @@ async function runRun({ flags, deps = {} }) {
     let integrationChain = Promise.resolve();
     const worktreeCleanupTimeoutMs = Math.max(100, Number(env.FACET_SPRINT_WORKTREE_CLEANUP_TIMEOUT_MS ?? 300000) || 300000);
     const configuredCleanupConcurrency = Number(env.FACET_SPRINT_WORKTREE_CLEANUP_CONCURRENCY ?? 4);
+    const cleanupLimit = Math.max(1, resolveSlotTarget(env));
     const cleanupConcurrency = Number.isInteger(configuredCleanupConcurrency) && configuredCleanupConcurrency >= 1
-      ? Math.min(18, configuredCleanupConcurrency)
-      : 4;
+      ? Math.min(cleanupLimit, configuredCleanupConcurrency)
+      : Math.min(cleanupLimit, 4);
     let cleanupSlots = cleanupConcurrency;
     const cleanupWaiters = [];
     const acquireCleanupSlot = () => {
@@ -1847,7 +1893,7 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
     const systemicWindowMs = Math.max(1000, Number(env.FACET_SPRINT_SYSTEMIC_FAILURE_WINDOW_MS ?? 180000) || 180000);
     const systemicFailures = [];
     const useGlobalSlotPool = Boolean(sprint.workstreamId || sprint.globalSlotPool || env.TIDE_GLOBAL_SLOT_POOL === "1");
-    const globalSlotLimit = Math.max(1, Math.min(18, Number(env.TIDE_SLOT_TARGET || sprint.slotPoolLimit || 18) || 18));
+    const globalSlotLimit = Math.max(1, Math.floor(Number(env.TIDE_SLOT_TARGET || sprint.slotPoolLimit || resolveSlotTarget(env)) || resolveSlotTarget(env)));
     const worker = async () => {
       for (;;) {
         if (lowDisk || systemicPause) return;
@@ -2105,7 +2151,7 @@ function requeueMergeConflictPacket({ sprint, packet, env, persist, scheduleClea
 function requeueIntegrationFailedPacket({ sprint, packet, scheduleCleanup = null }) {
   if (!INTEGRATION_ATTENTION_STATUSES.has(packet.status)) return false;
   const oldWorktree = packet.worktree;
-  const baseBranch = packet.branch || packet.baseBranch || `sprint/${sprint.sprintId}/${packet.id}`;
+  const baseBranch = packet.baseBranch || packet.branch || `sprint/${sprint.sprintId}/${packet.id}`;
   const next = Number(packet.manualRetries ?? 0) + 1;
   packet.retryHistory = [
     ...(packet.retryHistory ?? []),
