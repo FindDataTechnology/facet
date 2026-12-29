@@ -206,7 +206,10 @@ export function validateAbilityManifest(manifest) {
       const seen = new Set();
       manifest.skills.forEach((skill, i) => {
         const entry = `skills[${i}]`;
-        if (!isObj(skill)) return fail("skill must be an object", entry);
+        if (!isObj(skill)) {
+          fail("skill must be an object", entry);
+          return;
+        }
         const name = str(skill.name);
         if (!name) fail("skill.name is required", entry);
         else if (seen.has(name)) fail(`duplicate skill '${name}'`, entry);
@@ -220,7 +223,10 @@ export function validateAbilityManifest(manifest) {
     else {
       manifest.mcpServers.forEach((server, i) => {
         const entry = `mcpServers[${i}]`;
-        if (!isObj(server)) return fail("mcp server must be an object", entry);
+        if (!isObj(server)) {
+          fail("mcp server must be an object", entry);
+          return;
+        }
         if (!str(server.registryName)) fail("mcp server registryName is required", entry);
         if (server.allowTools !== undefined && (!Array.isArray(server.allowTools) || server.allowTools.some((t) => typeof t !== "string" || !t.trim()))) {
           fail("allowTools must be an array of tool names", entry);
@@ -245,10 +251,22 @@ export function normalizeAbilityRefs(refs) {
     let ref;
     if (typeof raw === "string") ref = { id: raw.trim(), range: "*", channel: null };
     else if (isObj(raw)) ref = { id: str(raw.id), range: str(raw.range) || "*", channel: str(raw.channel) || null };
-    else return errors.push({ error: "ability reference must be a string or object", entry });
-    if (!ref.id || !ID_RE.test(ref.id)) return errors.push({ error: "ability reference id is invalid", entry });
-    if (ref.range && ref.range !== "*" && !/^[\x20-\x7E]+$/.test(ref.range)) return errors.push({ error: "ability reference range is invalid", entry });
-    if (ref.channel && !/^[a-z][a-z0-9_-]{0,31}$/.test(ref.channel)) return errors.push({ error: "ability reference channel is invalid", entry });
+    else {
+      errors.push({ error: "ability reference must be a string or object", entry });
+      return;
+    }
+    if (!ref.id || !ID_RE.test(ref.id)) {
+      errors.push({ error: "ability reference id is invalid", entry });
+      return;
+    }
+    if (ref.range && ref.range !== "*" && !/^[\x20-\x7E]+$/.test(ref.range)) {
+      errors.push({ error: "ability reference range is invalid", entry });
+      return;
+    }
+    if (ref.channel && !/^[a-z][a-z0-9_-]{0,31}$/.test(ref.channel)) {
+      errors.push({ error: "ability reference channel is invalid", entry });
+      return;
+    }
     out.push(ref);
   });
   return { ok: errors.length === 0, refs: out, errors };
@@ -258,11 +276,30 @@ export function normalizePackAbilityRefs(manifest) {
   return normalizeAbilityRefs(manifest?.abilityRefs);
 }
 
+function normalizeLifecycleEntry(raw) {
+  if (!isObj(raw)) return { status: "active", replacedBy: null };
+  return {
+    status: str(raw.status).toLowerCase() || "active",
+    replacedBy: raw.replacedBy ?? null,
+  };
+}
+
+function formatReplacedBy(replacedBy) {
+  if (!replacedBy) return "";
+  if (typeof replacedBy === "string") return replacedBy.trim();
+  if (isObj(replacedBy) && replacedBy.abilityId && replacedBy.version) {
+    return `${replacedBy.abilityId}@${replacedBy.version}`;
+  }
+  return String(replacedBy);
+}
+
 /**
  * Resolve bindings against a version catalog into an immutable mount snapshot.
  * `versionsById` maps ability id → array of full manifests (with version).
+ * `lifecycleById` maps `"<id>@<version>"` → `{ status, replacedBy }`; versions
+ * without an entry (or with status "active") are eligible for new resolution.
  */
-export function resolveAbilityBindings({ bindings, versionsById, channelsById = {}, agentId = null, mode = "spawn", now = null } = {}) {
+export function resolveAbilityBindings({ bindings, versionsById, channelsById = {}, lifecycleById = {}, agentId = null, mode = "spawn", now = null } = {}) {
   const normalized = normalizeAbilityRefs(bindings);
   if (!normalized.ok) return { ok: false, errors: normalized.errors };
   const errors = [];
@@ -273,6 +310,9 @@ export function resolveAbilityBindings({ bindings, versionsById, channelsById = 
       errors.push({ abilityId: binding.id, error: `ability '${binding.id}' is not published` });
       continue;
     }
+    const lifecycleOf = (version) => normalizeLifecycleEntry(
+      isObj(lifecycleById) ? lifecycleById[`${binding.id}@${version}`] : null,
+    );
     let candidates = all.map((m) => m.version);
     // Channel narrowing: an explicit channel picks its recorded version if any;
     // otherwise '*' / range is applied across all published versions.
@@ -282,9 +322,28 @@ export function resolveAbilityBindings({ bindings, versionsById, channelsById = 
     if (!binding.range || binding.range === "*" || binding.range === "latest") {
       if (pinnedChannel) candidates = [pinnedChannel];
     }
-    const match = selectVersion(candidates, binding.range || "*");
+    const activeCandidates = candidates.filter((version) => lifecycleOf(version).status === "active");
+    const match = selectVersion(activeCandidates, binding.range || "*");
     const manifest = match ? all.find((m) => m.version === match) : null;
     if (!manifest) {
+      const blockable = candidates
+        .filter((version) => isValidSemver(version) && satisfiesRange(version, binding.range || "*"))
+        .sort((a, b) => compareSemver(b, a))
+        .find((version) => lifecycleOf(version).status !== "active");
+      if (blockable) {
+        const lifecycle = lifecycleOf(blockable);
+        const target = formatReplacedBy(lifecycle.replacedBy);
+        errors.push({
+          abilityId: binding.id,
+          version: blockable,
+          range: binding.range || "*",
+          channel,
+          lifecycle: { status: lifecycle.status, replacedBy: lifecycle.replacedBy ?? null },
+          replacedBy: lifecycle.replacedBy ?? null,
+          error: `ability '${binding.id}@${blockable}' is ${lifecycle.status}${target ? `; replaced by ${target}` : ""}`,
+        });
+        continue;
+      }
       errors.push({ abilityId: binding.id, range: binding.range || "*", channel, error: `no version of '${binding.id}' satisfies ${binding.range || "*"}` });
       continue;
     }

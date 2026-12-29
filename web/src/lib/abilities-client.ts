@@ -21,6 +21,34 @@ export interface VersionedAbilityVersionRef {
   version: string;
   digest: string;
   publishedAt: string;
+  lifecycle?: VersionedAbilityLifecycleStatus;
+  replacedBy?: VersionedAbilityReplacedBy | string | null;
+}
+
+export type VersionedAbilityLifecycleStatus = "active" | "deprecated" | "archived" | "retired";
+
+export interface VersionedAbilityReplacedBy {
+  abilityId: string;
+  version: string;
+}
+
+export interface VersionedAbilityLifecycle {
+  status: VersionedAbilityLifecycleStatus;
+  replacedBy: VersionedAbilityReplacedBy | string | null;
+  reason: string | null;
+  at: string | null;
+  relationId: string | null;
+}
+
+export interface SetVersionLifecycleInput {
+  status: Exclude<VersionedAbilityLifecycleStatus, "active">;
+  replacedBy?: VersionedAbilityReplacedBy | string | null;
+  reason?: string;
+}
+
+export interface SetVersionLifecycleResult {
+  lifecycle: VersionedAbilityLifecycle;
+  ability: VersionedAbilityDetail | null;
 }
 
 export interface VersionedAbilityManifest {
@@ -41,6 +69,8 @@ export interface VersionedAbilityDetail extends VersionedAbilitySummary {
   version: string;
   publishedAt: string;
   publishedBy: string | null;
+  lifecycle?: VersionedAbilityLifecycleStatus;
+  replacedBy?: VersionedAbilityReplacedBy | string | null;
   manifest: VersionedAbilityManifest | null;
   versions: VersionedAbilityVersionRef[];
 }
@@ -78,6 +108,12 @@ export interface VersionedAbilityMountAbility {
   digest: string;
 }
 
+export interface VersionedAbilityStaleMountAbility {
+  id: string;
+  mountedVersion: string;
+  currentStableVersion: string;
+}
+
 export interface VersionedAbilityMount {
   mountId: string;
   agentId: string | null;
@@ -87,6 +123,33 @@ export interface VersionedAbilityMount {
   lastRefreshedAt: string | null;
   updatedAt: string;
   abilities: VersionedAbilityMountAbility[];
+  stale?: boolean;
+  staleAbilities?: VersionedAbilityStaleMountAbility[];
+}
+
+export interface VersionedAbilityMountsQuery {
+  abilityId?: string;
+  agentId?: string;
+  mode?: string;
+  version?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface VersionedAbilityMountRefreshResult {
+  total: number;
+  changed: number;
+  unchanged: number;
+  retained: number;
+  failed: Array<{ mountId: string; error: string }>;
+  results: Array<{
+    mountId: string;
+    changed: boolean;
+    retained?: boolean;
+    previousDigest?: string;
+    digest?: string;
+    error?: string;
+  }>;
 }
 
 export interface VersionedAbilityStats {
@@ -170,11 +233,43 @@ export async function listVersionedAbilityChannelEvents(abilityId: string): Prom
   return Array.isArray(data.events) ? data.events : [];
 }
 
-export async function listVersionedAbilityMounts(abilityId: string): Promise<VersionedAbilityMount[]> {
+export async function listVersionedAbilityMounts(
+  abilityIdOrQuery?: string | VersionedAbilityMountsQuery,
+): Promise<VersionedAbilityMount[]> {
+  const query = typeof abilityIdOrQuery === "string"
+    ? { abilityId: abilityIdOrQuery, limit: 50 }
+    : { limit: 50, ...(abilityIdOrQuery ?? {}) };
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && String(value).trim() !== "") params.set(key, String(value));
+  }
   const data = await getJson<{ ok?: boolean; mounts?: VersionedAbilityMount[] }>(
-    `/api/abilities/mounts?abilityId=${encodeURIComponent(abilityId)}&limit=50`,
+    `/api/abilities/mounts?${params.toString()}`,
   );
   return Array.isArray(data.mounts) ? data.mounts : [];
+}
+
+export async function refreshVersionedAbilityMounts(input: {
+  abilityId?: string;
+  agentId?: string;
+  dryRun?: boolean;
+} = {}): Promise<VersionedAbilityMountRefreshResult> {
+  const data = await getJson<{ ok?: boolean } & VersionedAbilityMountRefreshResult>(
+    "/api/abilities/mounts/refresh",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+  return {
+    total: data.total ?? 0,
+    changed: data.changed ?? 0,
+    unchanged: data.unchanged ?? 0,
+    retained: data.retained ?? 0,
+    failed: data.failed ?? [],
+    results: data.results ?? [],
+  };
 }
 
 export async function setVersionedAbilityChannel(
@@ -192,6 +287,25 @@ export async function setVersionedAbilityChannel(
     },
   );
   return data.ability;
+}
+
+export async function setVersionLifecycle(
+  abilityId: string,
+  version: string,
+  input: SetVersionLifecycleInput,
+): Promise<SetVersionLifecycleResult> {
+  const payload: Record<string, unknown> = { status: input.status };
+  if (input.replacedBy) payload.replacedBy = input.replacedBy;
+  if (input.reason?.trim()) payload.reason = input.reason.trim();
+  const data = await getJson<{ ok?: boolean; lifecycle: VersionedAbilityLifecycle; ability?: VersionedAbilityDetail | null }>(
+    `/api/abilities/${encodeURIComponent(abilityId)}/versions/${encodeURIComponent(version)}/lifecycle`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  return { lifecycle: data.lifecycle, ability: data.ability ?? null };
 }
 
 /** Stable short digest label for compact badges/rows. */

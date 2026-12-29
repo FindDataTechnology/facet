@@ -170,12 +170,16 @@ test("lineage and spawn-execution routes expose append-only relations and execut
     });
     assert.equal(r.status, 200);
     assert.equal(r.body.unchanged, true);
-    r = await s.request("POST", "/api/abilities/relations", { from: "legal-research@1.0.0", relation: "deprecate" });
+    // Deprecating blocks new resolution, so record it on an unbounded legacy ability.
+    r = await s.request("POST", "/api/abilities", { manifest: manifest("1.0.0", { id: "legacy-ability", name: "旧能力" }) });
     assert.equal(r.status, 201);
+    r = await s.request("POST", "/api/abilities/relations", { from: "legacy-ability@1.0.0", relation: "deprecate" });
+    assert.equal(r.status, 201);
+    await s.request("POST", "/api/abilities", { manifest: manifest("1.1.0") });
     r = await s.request("GET", "/api/abilities/relations?abilityId=legal-research&direction=from");
     assert.equal(r.status, 200);
     assert.equal(r.body.schema, "ability-lineage/1");
-    assert.equal(r.body.count, 2);
+    assert.equal(r.body.count, 1);
     assert.equal(r.body.relations[0].reason, "拆分检索能力");
 
     r = await s.request("POST", "/api/abilities/resolve", { bindings: [{ id: "legal-research", range: "^1.0.0" }, { id: "legal-search", range: "^1.0.0" }], agentId: "task-1", mode: "spawn" });
@@ -215,7 +219,7 @@ test("channel pointer moves are authenticated, audited, and mounts list by abili
     s.setUser({ email: "owner@example.com", groups: ["platform"] });
     await s.request("POST", "/api/abilities", { manifest: manifest("1.0.0") });
     await s.request("POST", "/api/abilities", { manifest: manifest("1.1.0") });
-    await s.request("POST", "/api/abilities", { manifest: manifest("2.0.0-beta.1", { compatibility: { breaking: true, notes: "v2 预览" } }), channel: "canary" });
+    await s.request("POST", "/api/abilities", { manifest: manifest("2.0.0-beta.1", { compatibility: { breaking: true } }), channel: "canary" });
 
     let r = await s.request("POST", "/api/abilities/resolve", { bindings: [{ id: "legal-research" }], agentId: "chat-1", mode: "resident" });
     const mountId = r.body.mountId;
@@ -261,6 +265,54 @@ test("channel pointer moves are authenticated, audited, and mounts list by abili
     r = await s.request("POST", `/api/abilities/mounts/${mountId}/refresh`);
     assert.equal(r.status, 200);
     assert.equal(r.body.snapshot.abilities[0].version, "1.0.0");
+  } finally {
+    await s.teardown();
+  }
+});
+
+test("mount governance routes paginate, mark stale, and batch refresh with permission checks", async () => {
+  const s = await setup();
+  try {
+    s.setUser({ email: "owner@example.com", groups: ["platform"] });
+    await s.request("POST", "/api/abilities", { manifest: manifest("1.0.0") });
+    await s.request("POST", "/api/abilities", { manifest: manifest("1.1.0") });
+    let r = await s.request("POST", "/api/abilities/resolve", { bindings: [{ id: "legal-research", range: "1.0.0" }], agentId: "agent-a", mode: "resident" });
+    const pinnedId = r.body.mountId;
+    r = await s.request("POST", "/api/abilities/resolve", { bindings: [{ id: "legal-research" }], agentId: "agent-b", mode: "spawn" });
+    const floatingId = r.body.mountId;
+    await s.request("POST", "/api/abilities", { manifest: manifest("1.2.0") });
+
+    r = await s.request("GET", "/api/abilities/mounts?abilityId=legal-research&limit=1&offset=1");
+    assert.equal(r.status, 200);
+    assert.equal(r.body.count, 1);
+    assert.equal(r.body.total, 2);
+    assert.equal(r.body.limit, 1);
+    assert.equal(r.body.offset, 1);
+    assert.equal(r.body.hasMore, false);
+    assert.equal(r.body.mounts[0].stale, true);
+    assert.equal(r.body.mounts[0].staleAbilities[0].currentStableVersion, "1.2.0");
+
+    r = await s.request("GET", "/api/abilities/mounts?agentId=agent-b&mode=spawn&version=1.1.0");
+    assert.equal(r.status, 200);
+    assert.equal(r.body.count, 1);
+    assert.equal(r.body.mounts[0].mountId, floatingId);
+
+    s.setUser({ email: "reader@example.com", groups: ["reader"] });
+    r = await s.request("POST", "/api/abilities/mounts/refresh", { dryRun: true });
+    assert.equal(r.status, 403);
+    s.setUser({ email: "owner@example.com", groups: ["platform"] });
+    const before = s.store.getMount(floatingId).digest;
+    r = await s.request("POST", "/api/abilities/mounts/refresh", { abilityId: "legal-research", dryRun: true });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.total, 2);
+    assert.equal(r.body.changed, 1);
+    assert.equal(s.store.getMount(floatingId).digest, before);
+
+    r = await s.request("POST", "/api/abilities/mounts/refresh", { abilityId: "legal-research" });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.changed, 1);
+    assert.equal(s.store.getMount(pinnedId).snapshot.abilities[0].version, "1.0.0");
+    assert.equal(s.store.getMount(floatingId).snapshot.abilities[0].version, "1.2.0");
   } finally {
     await s.teardown();
   }
@@ -333,6 +385,99 @@ test("GET /api/abilities/stats returns read-only aggregates and surfaces store e
     } finally {
       s.store.getStats = original;
     }
+  } finally {
+    await s.teardown();
+  }
+});
+
+test("version lifecycle routes enforce auth, validate status/replacedBy, and accept archive/retire relations", async () => {
+  const s = await setup();
+  try {
+    s.setUser({ email: "owner@example.com", groups: ["platform"] });
+    let r = await s.request("POST", "/api/abilities", { manifest: manifest("1.0.0") });
+    assert.equal(r.status, 201);
+    r = await s.request("POST", "/api/abilities", { manifest: manifest("1.1.0") });
+    assert.equal(r.status, 201);
+
+    // Public read starts active.
+    s.setUser(null);
+    r = await s.request("GET", "/api/abilities/legal-research/versions/1.0.0/lifecycle");
+    assert.equal(r.status, 200);
+    assert.equal(r.body.lifecycle.status, "active");
+    assert.equal(r.body.lifecycle.replacedBy, null);
+    r = await s.request("GET", "/api/abilities/legal-research/versions/9.9.9/lifecycle");
+    assert.equal(r.status, 404);
+
+    // Write requires authentication + publish groups.
+    r = await s.request("POST", "/api/abilities/legal-research/versions/1.0.0/lifecycle", { status: "deprecated" });
+    assert.equal(r.status, 401);
+    s.setUser({ email: "reader@example.com", groups: ["reader"] });
+    r = await s.request("POST", "/api/abilities/legal-research/versions/1.0.0/lifecycle", { status: "deprecated" });
+    assert.equal(r.status, 403);
+
+    s.setUser({ email: "owner@example.com", groups: ["creators"] });
+    r = await s.request("POST", "/api/abilities/legal-research/versions/1.0.0/lifecycle", { status: "active" });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "ability_lifecycle_invalid");
+    r = await s.request("POST", "/api/abilities/legal-research/versions/1.0.0/lifecycle", { status: "deprecated", replacedBy: 42 });
+    assert.equal(r.status, 400);
+    r = await s.request("POST", "/api/abilities/legal-research/versions/1.0.0/lifecycle", { status: "deprecated", replacedBy: "legal-research@9.9.9" });
+    assert.equal(r.status, 404);
+    r = await s.request("POST", "/api/abilities/legal-research/versions/9.9.9/lifecycle", { status: "deprecated" });
+    assert.equal(r.status, 404);
+
+    r = await s.request("POST", "/api/abilities/legal-research/versions/1.0.0/lifecycle", {
+      status: "deprecated",
+      replacedBy: { abilityId: "legal-research", version: "1.1.0" },
+      reason: "1.1.0 替代",
+    });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.lifecycle.status, "deprecated");
+    assert.deepEqual(r.body.lifecycle.replacedBy, { abilityId: "legal-research", version: "1.1.0" });
+    assert.equal(r.body.lifecycle.reason, "1.1.0 替代");
+    assert.equal(r.body.ability.version, "1.0.0");
+    assert.equal(r.body.ability.lifecycle, "deprecated");
+    assert.equal(r.body.ability.versions.find((v) => v.version === "1.0.0").lifecycle, "deprecated");
+
+    r = await s.request("POST", "/api/abilities/legal-research/versions/1.0.0/lifecycle", {
+      status: "deprecated",
+      replacedBy: "legal-research@1.1.0",
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.unchanged, true);
+
+    r = await s.request("GET", "/api/abilities/legal-research/versions/1.0.0/lifecycle");
+    assert.equal(r.status, 200);
+    assert.equal(r.body.lifecycle.status, "deprecated");
+
+    // Existing relations route accepts archive/retire and optional deprecate target.
+    r = await s.request("POST", "/api/abilities/relations", { from: "legal-research@1.0.0", relation: "archive" });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.relation.relation, "archive");
+    r = await s.request("POST", "/api/abilities/relations", { from: "legal-research@1.0.0", relation: "retire" });
+    assert.equal(r.status, 201);
+    r = await s.request("GET", "/api/abilities/legal-research/versions/1.0.0/lifecycle");
+    assert.equal(r.body.lifecycle.status, "retired");
+
+    // setChannel rejects non-active versions with 409; refresh retains deprecated snapshot with warning.
+    r = await s.request("PUT", "/api/abilities/legal-research/channels/stable", { version: "1.1.0" });
+    assert.equal(r.status, 200);
+    r = await s.request("PUT", "/api/abilities/legal-research/channels/stable", { version: "1.0.0" });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "ability_version_unavailable");
+
+    r = await s.request("POST", "/api/abilities/resolve", { bindings: [{ id: "legal-research", range: "^1.0.0" }], agentId: "agent-1", mode: "resident" });
+    assert.equal(r.status, 200);
+    const mountId = r.body.mountId;
+    assert.equal(r.body.snapshot.abilities[0].version, "1.1.0");
+    r = await s.request("POST", "/api/abilities/legal-research/versions/1.1.0/lifecycle", { status: "deprecated", reason: "待升级" });
+    assert.equal(r.status, 201);
+    r = await s.request("POST", `/api/abilities/mounts/${mountId}/refresh`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.retained, true);
+    assert.equal(r.body.changed, false);
+    assert.match(r.body.warning, /deprecated/);
+    assert.equal(r.body.snapshot.abilities[0].version, "1.1.0");
   } finally {
     await s.teardown();
   }

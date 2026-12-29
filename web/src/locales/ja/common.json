@@ -7981,7 +7981,26 @@
         "relationMerge": "統合",
         "relationRename": "改名",
         "relationReplace": "置換",
-        "relationDeprecate": "廃止"
+        "relationDeprecate": "廃止",
+        "relationArchive": "アーカイブ",
+        "relationRetire": "退役",
+        "lifecycleActive": "有効",
+        "lifecycleDeprecated": "非推奨",
+        "lifecycleArchived": "アーカイブ済み",
+        "lifecycleRetired": "退役",
+        "lifecycleManage": "バージョンのライフサイクル",
+        "lifecycleAction": "ライフサイクルを適用",
+        "lifecycleReplacedBy": "代替バージョン",
+        "lifecycleReplacedByNone": "代替なし",
+        "lifecycleReasonPlaceholder": "ライフサイクル変更の理由（任意）",
+        "channelNamePlaceholder": "チャネル名（例 canary）",
+        "channelVersion": "チャネルバージョン",
+        "channelMoveAction": "チャネルを切替",
+        "mountsRefreshDryRun": "リフレッシュ予覧",
+        "mountsRefresh": "マウントを更新",
+        "mountsRefreshSummary": "マウント {{total}} 件：{{changed}} 変更 · {{unchanged}} 変更なし · {{retained}} 維持 · {{failed}} 失敗",
+        "mountStale": "古い",
+        "mountStaleDetail": "マウント v{{mounted}}、現在の stable v{{stable}}"
       }
     },
     "detail": {

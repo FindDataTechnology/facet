@@ -7981,7 +7981,26 @@
         "relationMerge": "fusion",
         "relationRename": "renommage",
         "relationReplace": "remplacement",
-        "relationDeprecate": "dépréciation"
+        "relationDeprecate": "dépréciation",
+        "relationArchive": "archivage",
+        "relationRetire": "retrait",
+        "lifecycleActive": "active",
+        "lifecycleDeprecated": "obsolète",
+        "lifecycleArchived": "archivée",
+        "lifecycleRetired": "retirée",
+        "lifecycleManage": "Cycle de vie de la version",
+        "lifecycleAction": "Appliquer le cycle de vie",
+        "lifecycleReplacedBy": "Remplacée par",
+        "lifecycleReplacedByNone": "Aucun remplacement",
+        "lifecycleReasonPlaceholder": "Raison du changement de cycle de vie (facultatif)",
+        "channelNamePlaceholder": "Nom du canal (ex. canary)",
+        "channelVersion": "Version du canal",
+        "channelMoveAction": "Déplacer le canal",
+        "mountsRefreshDryRun": "Aperçu du rafraîchissement",
+        "mountsRefresh": "Rafraîchir les montages",
+        "mountsRefreshSummary": "{{total}} montages : {{changed}} modifiés · {{unchanged}} inchangés · {{retained}} conservés · {{failed}} échoués",
+        "mountStale": "obsolète",
+        "mountStaleDetail": "monté v{{mounted}}, stable actuel v{{stable}}"
       }
     },
     "detail": {
