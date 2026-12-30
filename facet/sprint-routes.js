@@ -51,6 +51,7 @@ import { globalSlotStatus, landLockStatus, resolveDispatchDir as resolveSlotDisp
 import { readTideEvents, resolveTideTelemetryFile, summarizeTideEvents } from "../lib/tide-telemetry.js";
 import { buildModeScorecards, evaluateRun, latestBatchCi } from "../lib/tide-evaluation.js";
 import { ackAlert, buildTideHealth, clearAlertAck, runTimeline, summarizeRun } from "../lib/tide-monitoring.js";
+import { notifyTideAlerts } from "../lib/tide-alert-notify.js";
 import { loadDispatchHealth } from "../lib/tide-dispatch-health.js";
 import { listWorkstreamModeDrifts, migrateWorkstreamMode, resolveModeEvaluationProfile, validateModeContract } from "../lib/tide-mode-lifecycle.js";
 import { recommendModesForTask } from "../lib/tide-mode-router.js";
@@ -300,8 +301,8 @@ export function buildTideMonitorPayload({ env = process.env, now = Date.now(), r
   const events = readTideEvents({ env, limit: 10_000 });
   const workstreams = listWorkstreams({ dispatchDir });
   const modeDrifts = listWorkstreamModeDrifts({ env, dispatchDir, repoRoot });
-  const dispatch = loadDispatchHealth({ now });
-  const health = buildTideHealth({ records: history.records, events, workstreams, modeDrifts, now, alertState: undefined, dispatch });
+  const dispatch = loadDispatchHealth({ now, env });
+  const health = buildTideHealth({ records: history.records, events, workstreams, modeDrifts, now, alertState: undefined, dispatch, env });
   const scorecards = buildModeScorecards(history.records, { events, generatedAt: now });
   return {
     ok: true,
@@ -1822,6 +1823,33 @@ export function registerSprintRoutes(app, { resolveUser, writeEnabled = false } 
         res.json({ ok: true, action, id: alertId, ack });
       } catch (err) {
         res.status(500).json({ ok: false, error: "tide_alert_ack_failed", detail: String(err?.message ?? err).slice(0, 240) });
+      }
+    });
+
+    app.post("/api/tide/monitor/notify", async (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      if (isCrossOriginRequest(req)) {
+        res.status(403).json({ ok: false, error: "cross_origin_forbidden", detail: "alert notifications are only available same-origin" });
+        return;
+      }
+      const user = resolveUser(req);
+      if (!user) {
+        res.status(401).json({ ok: false, error: "Authentication required", loginUrl: "/auth/login" });
+        return;
+      }
+      const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+      try {
+        const payload = buildTideMonitorPayload({ env: process.env, repoRoot: req.query?.repo || null });
+        const out = await notifyTideAlerts({
+          health: payload.health,
+          env: process.env,
+          channels: body.channels,
+          dedupeHours: body.hours ?? 6,
+          force: Boolean(body.force),
+        });
+        res.status(out.ok ? 200 : 500).json(out);
+      } catch (err) {
+        res.status(500).json({ ok: false, error: "tide_alert_notify_failed", detail: String(err?.message ?? err).slice(0, 240) });
       }
     });
 

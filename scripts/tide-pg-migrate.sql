@@ -391,3 +391,29 @@ CREATE TABLE IF NOT EXISTS direction_residue_events (
     created_at      BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_direction_residue_change ON direction_residue_events(change_id, created_at DESC);
+
+-- 25. tide_alert_acks (tide-alert-store)
+-- 监控告警确认状态（与 CLI --ack-alert / /sprint 看板共用；多机共享）。
+-- DDL 与 lib/tide-alert-store.js 保持一致；旧 JSON 文件在表为空时自动导入一次。
+CREATE TABLE IF NOT EXISTS tide_alert_acks (
+    alert_id       TEXT PRIMARY KEY,
+    acknowledged_at BIGINT NOT NULL,
+    expires_at     BIGINT,
+    note           TEXT NOT NULL DEFAULT '',
+    actor          TEXT NOT NULL DEFAULT 'operator',
+    updated_at     BIGINT NOT NULL
+);
+
+-- 26. tide_alert_notifications (tide-alert-notify)
+-- 监控告警通知去重账本（与平台通知渠道投递结果共用，多机共享）。
+-- DDL 与 lib/tide-alert-notify.js 保持一致；共享库不可用时回退本机 JSON。
+CREATE TABLE IF NOT EXISTS tide_alert_notifications (
+    alert_id       TEXT PRIMARY KEY,
+    fingerprint    TEXT NOT NULL,
+    notified_at    BIGINT NOT NULL,
+    expires_at     BIGINT NOT NULL,
+    channel        TEXT NOT NULL DEFAULT 'webhook',
+    success        BOOLEAN NOT NULL DEFAULT FALSE,
+    error          TEXT NOT NULL DEFAULT '',
+    updated_at     BIGINT NOT NULL
+);
