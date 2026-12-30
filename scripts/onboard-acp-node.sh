@@ -17,6 +17,7 @@
 #   scripts/onboard-acp-node.sh check   <ssh目标> [--node-id X] [--root P] [--cli-path P]
 #   scripts/onboard-acp-node.sh onboard <ssh目标> [--node-id X] [--root P] [--project-root P]
 #                                                [--cli-path P] [--capabilities C] [--task-name T]
+#                                                [--git-delivery 0|1] [--git-remote origin] [--git-base-ref main]
 #
 # 环境变量：SSH_IDENTITY / FACET_WORK_STORE_URL / FACET_CLI / BOOTSTRAP / HB_MAX_AGE / WAIT_TICKS
 # 退出码：0 全绿；1 有阻断项；2 用法错误。
@@ -35,6 +36,9 @@ PROJECT_ROOT="C:/facet/root"
 CLI_PATH="C:/Users/Administrator/AppData/Local/doubao_cli/app/current/doubao.exe" # // absolute-ok: Windows 目标机固定 CLI 路径（仅目标端使用）
 CAPABILITIES="windows,doubao-acp"
 TASK_NAME="facetwork"
+GIT_DELIVERY="0"   # 1 才让节点在会话结束后提交并把 facet-work/<task> 推到项目 origin
+GIT_REMOTE=""      # 配合 --git-delivery 1：项目目录里的 remote 名（默认 origin）
+GIT_BASE_REF=""    # 配合 --git-delivery 1：基线分支（默认 main）
 # 工作台账连接串含凭据且指向内网主机，只能由环境变量给出（公开快照不得带默认值）。
 STORE="${FACET_WORK_STORE_URL:-}"
 if [ -z "$STORE" ]; then
@@ -62,6 +66,9 @@ while [ $# -gt 0 ]; do
     --cli-path) CLI_PATH="$2"; shift 2 ;;
     --capabilities) CAPABILITIES="$2"; shift 2 ;;
     --task-name) TASK_NAME="$2"; shift 2 ;;
+    --git-delivery) GIT_DELIVERY="$2"; shift 2 ;;
+    --git-remote) GIT_REMOTE="$2"; shift 2 ;;
+    --git-base-ref) GIT_BASE_REF="$2"; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -79,6 +86,12 @@ remote_ps() {
   b64=$(printf '%s' "$src" | iconv -f UTF-8 -t UTF-16LE | base64 | tr -d '\n')
   if [ -n "${SSH_IDENTITY:-}" ]; then args+=(-i "${SSH_IDENTITY/#\~/$HOME}" -o IdentitiesOnly=yes); fi
   ssh "${args[@]}" "$TARGET" "powershell -NoProfile -EncodedCommand $b64" 2>&1
+}
+
+remote_scp() { # remote_scp <local> <windows-remote-path>
+  local args=(-o BatchMode=yes)
+  if [ -n "${SSH_IDENTITY:-}" ]; then args+=(-i "${SSH_IDENTITY/#\~/$HOME}" -o IdentitiesOnly=yes); fi
+  scp "${args[@]}" "$1" "$TARGET:$2" 2>&1
 }
 
 preflight() {
@@ -125,13 +138,54 @@ PS
 }
 
 stop_legacy() {
-  step "2/4 停掉同机其它 facet 计划任务，避免与新节点抢单"
+  step "2/4 停掉同机其它「facet work 节点」任务，并停掉本节点旧进程（改了启动器参数要让它真重启）"
   local body
   read -r -d '' body <<'PS' || true
+# 任务名里带 facet 的不一定都是 work 节点：老 cdp 时代的 `fleet node up` 任务（如 xinru2 的 FacetWorkNode）
+# 仍在给别的账本服务，停了就是误伤。只停"启动器/脚本里真跑 work up"的任务；其余只报 KEEP_TASK 不碰。
+function Get-NodeKind([string]$path) {
+  if (-not (Test-Path $path)) { return 'missing' }
+  $c = Get-Content $path -Raw -ErrorAction SilentlyContinue
+  if ($c -match 'work\s+up') { return 'work' }
+  if ($c -match 'fleet-node|fleet\s+node\s+up') { return 'fleet' }
+  $subs = [regex]::Matches($c, '[A-Za-z]:[\\/][^"''\s]+\.(cmd|bat|ps1|sh)')
+  foreach ($m in $subs) {
+    $p2 = $m.Value
+    if ($p2 -eq $path) { continue }
+    if (Test-Path $p2) {
+      $c2 = Get-Content $p2 -Raw -ErrorAction SilentlyContinue
+      if ($c2 -match 'work\s+up') { return 'work' }
+      if ($c2 -match 'fleet-node|fleet\s+node\s+up') { return 'fleet' }
+    }
+  }
+  return 'unknown'
+}
+function Get-TaskKind($t) {
+  $txt = ($t.Actions | ForEach-Object { [string]$_.Execute + ' ' + [string]$_.Arguments }) -join ' '
+  if ($txt -match 'work\s+up') { return 'work' }
+  $ms = [regex]::Matches($txt, '[A-Za-z]:[\\/][^"''\s]+\.(cmd|bat|ps1|sh)')
+  foreach ($m in $ms) {
+    $k = Get-NodeKind $m.Value
+    if ($k -ne 'missing' -and $k -ne 'unknown') { return $k }
+  }
+  return 'unknown'
+}
 Get-ScheduledTask | Where-Object { $_.TaskName -match 'facet' -and $_.TaskName -ne '__TASK__' } | ForEach-Object {
-  "STOP_TASK " + $_.TaskName
-  Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
-  Disable-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue | Out-Null
+  $k = Get-TaskKind $_
+  if ($k -eq 'work') {
+    "STOP_TASK " + $_.TaskName
+    Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
+    Disable-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue | Out-Null
+  } else {
+    "KEEP_TASK " + $_.TaskName + " (" + $k + "，不是 work 节点，不碰)"
+  }
+}
+# 本节点自己的老进程也要停：计划任务已经在 Running 时 Start-ScheduledTask 是空操作，
+# 只覆盖启动器不改环境 = 新参数永远不生效（stdout 仍然 PASS，是最难发现的一类假绿）。
+Stop-ScheduledTask -TaskName '__TASK__' -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'facet\.js' -and $_.CommandLine -match 'work up' } | ForEach-Object {
+  "STOP_NODE " + $_.ProcessId
+  Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
 }
 "LEGACY_DONE"
 PS
@@ -140,27 +194,37 @@ PS
 
 register() {
   step "3/4 下发 bootstrap 并以 $NODE_ID 注册（计划任务 ${TASK_NAME}）"
-  local payload body
-  payload=$(base64 < "$BOOTSTRAP" | tr -d '\n')
-  printf 'New-Item -ItemType Directory -Force -Path "C:\\facet","C:\\temp" | Out-Null\n$b=[Convert]::FromBase64String("%s")\n[IO.File]::WriteAllBytes("C:\\facet\\bootstrap-facet-node.ps1",$b)\n"BOOTSTRAP_BYTES=" + (Get-Item "C:\\facet\\bootstrap-facet-node.ps1").Length\n' "$payload" | remote_ps \
-    | noise | sed 's/^/    /'
+  local body local_bytes remote_bytes
+  local_bytes=$(wc -c < "$BOOTSTRAP" | tr -d ' ')
+  # 用 scp 传 bootstrap 文件，不要把 base64 塞进 -EncodedCommand：
+  # 17KB 的 .ps1 → UTF-16LE base64 后约 60KB，远端命令行超长，sshd 直接回
+  # "exec request failed on channel 0"，而且之前没把上传失败当回事——远端留下的还是上一次的旧 bootstrap。
+  remote_scp "$BOOTSTRAP" "C:/facet/bootstrap-facet-node.ps1" | noise | sed 's/^/    /'
+  remote_bytes=$(cat <<'PS' | remote_ps | grep -E '^BOOTSTRAP_BYTES=' | cut -d= -f2
+"BOOTSTRAP_BYTES=" + (Get-Item 'C:\facet\bootstrap-facet-node.ps1').Length
+PS
+)
+  remote_bytes="${remote_bytes%$'\r'}"
+  if [ "${remote_bytes:-0}" = "$local_bytes" ]; then ok "bootstrap 已传：${local_bytes} 字节"; else bad "bootstrap 上传对不上：本地 ${local_bytes} / 远端 ${remote_bytes:-读不到}"; fi
 
   read -r -d '' body <<'PS' || true
-$facetDist = '__ROOT__/facet-app/node_modules/@finddatatechnology/facet/dist/facet.js'
-$a = @(
-  '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\facet\bootstrap-facet-node.ps1',
-  '-Store','__STORE__',
-  '-NodeId','__NODE__',
-  '-Root','__ROOT__',
-  '-Projects','{"facet":"__PROJ__"}',
-  '-Capabilities','__CAPS__',
-  '-AcpCommand','__CLI__',
-  '-IntervalMs','30000',
-  '-TaskName','__TASK__'
+# 1) 找这台机器上真正装了 facet dist 的位置（三台布局各不相同：<root>/facet-app、C:/facet/facet-app、C:/facet/app）
+$cands = @(
+  '__ROOT__/facet-app/node_modules/@finddatatechnology/facet/dist/facet.js',
+  'C:/facet/facet-app/node_modules/@finddatatechnology/facet/dist/facet.js',
+  'C:/facet/app/node_modules/@finddatatechnology/facet/dist/facet.js'
 )
-if (Test-Path $facetDist) { $a += @('-FacetDist', $facetDist) }
+$facetDist = $cands | Where-Object { Test-Path $_ } | Select-Object -First 1
+"FACET_DIST=" + ($(if ($facetDist) { $facetDist } else { '(未找到)' }))
+# 2) run-bootstrap.ps1 写成**字面量脚本**直接 & 调 .ps1，不经过 powershell.exe 的原生命令行：
+#    走命令行时 PS 5.1 会把参数里的双引号剥掉，-Projects '{"facet":"..."}' 变成 {facet:...} → bootstrap 判 JSON 非法。
+#    写成脚本文件里由 PowerShell 自己解析单引号字符串，引号原样保留。
+$proj = '{"facet":"__PROJ__"}'
+$line = "& 'C:\facet\bootstrap-facet-node.ps1' -Store '__STORE__' -NodeId '__NODE__' -Root '__ROOT__' -Projects '" + $proj + "' -Capabilities '__CAPS__' -AcpCommand '__CLI__' -IntervalMs 30000 -TaskName '__TASK__' -GitDelivery __GD__"
+if ('__GREMOTE__') { $line += " -GitRemote '__GREMOTE__'" }
+if ('__GBASE__') { $line += " -GitBaseRef '__GBASE__'" }
+if ($facetDist) { $line += " -FacetDist '$facetDist'" }
 New-Item -ItemType Directory -Force -Path '__ROOT__' | Out-Null
-$line = '& ' + (($a | ForEach-Object { "'" + $_ + "'" }) -join ' ')
 Set-Content -Path 'C:\temp\run-bootstrap.ps1' -Value $line -Encoding UTF8
 $p = Start-Process powershell -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File C:\temp\run-bootstrap.ps1') -Wait -PassThru -NoNewWindow -RedirectStandardOutput 'C:\temp\bootstrap-out.txt' -RedirectStandardError 'C:\temp\bootstrap-err.txt'
 "BOOTSTRAP_EXIT=" + $p.ExitCode
@@ -168,6 +232,12 @@ $p = Start-Process powershell -ArgumentList ('-NoProfile -ExecutionPolicy Bypass
 $t = Get-ScheduledTask -TaskName '__TASK__' -ErrorAction SilentlyContinue
 if ($t -and $t.State -eq 'Disabled') { Enable-ScheduledTask -TaskName '__TASK__' | Out-Null; "ENABLED_TASK=__TASK__" }
 if ($t) { Start-ScheduledTask -TaskName '__TASK__' -ErrorAction SilentlyContinue; "STARTED_TASK=__TASK__" }
+Get-ChildItem '__ROOT__' -Filter 'start-node.*' -ErrorAction SilentlyContinue | ForEach-Object {
+  $hit = Select-String -Path $_.FullName -Pattern 'FACET_WORK_GIT_DELIVERY' -Quiet
+  $val = ''
+  if ($hit) { $m = Select-String -Path $_.FullName -Pattern 'FACET_WORK_GIT_DELIVERY[="]+\s*([01])' | Select-Object -First 1; if ($m) { $val = $m.Matches[0].Groups[1].Value } }
+  "LAUNCHER=" + $_.Name + " GITDELIVERY=" + [bool]$hit + " GITDELIVERY_VAL=" + $val
+}
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'facet\.js' -and $_.CommandLine -match 'work up' } | ForEach-Object { "NODE_PROC=" + $_.ProcessId }
 PS
   body=${body//__ROOT__/$ROOT}
@@ -177,7 +247,14 @@ PS
   body=${body//__CAPS__/$CAPABILITIES}
   body=${body//__CLI__/$CLI_PATH}
   body=${body//__TASK__/$TASK_NAME}
-  printf '%s' "$body" | remote_ps | noise | sed 's/^/    /'
+  body=${body//__GD__/$GIT_DELIVERY}
+  body=${body//__GREMOTE__/$GIT_REMOTE}
+  body=${body//__GBASE__/$GIT_BASE_REF}
+  printf '%s' "$body" | remote_ps | noise | sed 's/^/    /' | tee /tmp/.onboard-register.raw | LC_ALL=C tr -d '\r' > /tmp/.onboard-register.out
+  grep -q 'GITDELIVERY=True' /tmp/.onboard-register.out || bad "启动器里没有钉住 FACET_WORK_GIT_DELIVERY（机器/用户级同名变量会漏进节点进程）"
+  grep -q "GITDELIVERY_VAL=${GIT_DELIVERY}$" /tmp/.onboard-register.out || bad "启动器里 FACET_WORK_GIT_DELIVERY 的值不是期望的 ${GIT_DELIVERY}"
+  grep -q 'BOOTSTRAP_EXIT=0' /tmp/.onboard-register.out || bad "bootstrap 退出码不是 0：看 C:\\temp\\bootstrap-out.txt / bootstrap-err.txt"
+  return 0
 }
 
 verify_ledger() {
