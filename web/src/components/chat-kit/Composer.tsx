@@ -17,30 +17,30 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Loader2, Mic, Paperclip, Square, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useChatStore } from "@platform/core";
-import { warmWorkspace } from "@/lib/warm";
-import { SlashCommandPicker, type SlashCommand } from "@/components/SlashCommandPicker";
+import { warmWorkspace } from "../../lib/warm";
+import { SlashCommandPicker, type SlashCommand } from "../SlashCommandPicker";
 import { RoleMentionPicker } from "./RoleMentionPicker";
 import { ControlStrip } from "./ControlStrip";
 import { ComposerShell } from "./ComposerShell";
-import { useControlStripController } from "@/hooks/useControlStripController";
+import { useControlStripController } from "../../hooks/useControlStripController";
 import { PlanDock } from "./PlanPanel";
-import { HelpDialog } from "@/components/HelpDialog";
-import { ConnectCta } from "@/components/ConnectCta";
-import { useBranding } from "@/hooks/useAppConfig";
-import { useVoice } from "@/hooks/useVoice";
+import { HelpDialog } from "../HelpDialog";
+import { ConnectCta } from "../ConnectCta";
+import { useBranding } from "../../hooks/useAppConfig";
+import { useVoice } from "../../hooks/useVoice";
 import { composeTranscript, VoiceRecorder } from "@platform/core";
-import { isCredentialFailure, transcribeAudio, VoiceError } from "@/lib/voice";
-import { browserRecordingSupported, createBrowserRecorderAdapter, type BlobLike } from "@/lib/voice-adapter";
+import { isCredentialFailure, transcribeAudio, VoiceError } from "../../lib/voice";
+import { browserRecordingSupported, createBrowserRecorderAdapter, type BlobLike } from "../../lib/voice-adapter";
 import type { ClientMessage, MentionRef } from "@platform/core";
-import { cn } from "@/lib/utils";
-import { showToast } from "@/components/ui/toast";
+import { cn } from "../../lib/utils";
+import { showToast } from "../ui/toast";
 import { uploadFile } from "@platform/core";
-import { usePreviewStore } from "@/hooks/usePreviewStore";
-import { fileUrl, type FileRef } from "@/lib/file-preview";
+import { usePreviewStore } from "../../hooks/usePreviewStore";
+import { fileUrl, type FileRef } from "../../lib/file-preview";
 import { mentionTriggerAt } from "@platform/core";
-import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
-import { FileInput } from "@/components/ui/file-input";
+import { Textarea } from "../ui/textarea";
+import { Button } from "../ui/button";
+import { FileInput } from "../ui/file-input";
 
 // One attached document chip. `key` is the local chip identity — the server
 // document id doesn't exist until the upload resolves.
@@ -259,7 +259,6 @@ export function Composer({ send, value, onChange, focusTick = 0, ready: readyPro
   );
 
   // Autogrow.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `value` is the deliberate trigger — resize the textarea on every keystroke
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -511,7 +510,6 @@ export function Composer({ send, value, onChange, focusTick = 0, ready: readyPro
   }, [value, pickerDismissed]);
   // Reset the dismissed flag whenever the user edits the text (typing or
   // pasting), so the next `/` token re-opens the picker.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional — resetting on `pickerDismissed` would immediately undo the Esc-dismiss; `value` is the reset trigger
   useEffect(() => {
     if (pickerDismissed) setPickerDismissed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -549,7 +547,6 @@ export function Composer({ send, value, onChange, focusTick = 0, ready: readyPro
 
   // Reset the dismissed flag whenever the user edits the text (typing or
   // pasting), so the next @ token re-opens the picker.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional — resetting on `roleMentionDismissed` would immediately undo the Esc-dismiss; `value` is the reset trigger
   useEffect(() => {
     if (roleMentionDismissed) setRoleMentionDismissed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,101 +1,36 @@
-// Markdown engine. Loaded lazily by ./Markdown so the unified/remark stack
-// (micromark + mdast, ~100KB minified) never enters the eager entry chunk:
-// every route paid for it even when no message was on screen.
+// Markdown 渲染引擎。由 ./Markdown 懒加载：react-markdown + remark-gfm 之外的
+// 统一/remark 栈与 shiki 高亮都不进 eager 入口 chunk，没有消息在屏上的路由
+// （/abilities、/machines 之类）不再为它付体积。
 //
-// remark-gfm for tables/strikethrough/task-lists.
-// Code blocks are highlighted with shiki, loaded lazily so the initial paint
-// isn't blocked. Inline code renders unhighlighted, monospace.
+// 渲染器本体走组件包唯一的 markdown 适配器（@finddatatechnology/facet-components/
+// adapters/markdown），高亮走同一个 shiki 适配器 —— 文档面与对话面共用一份运行时。
 //
-// SAFETY: rehype-raw is deliberately NOT enabled — raw HTML in model output
-// is rendered as text, closing the XSS surface without needing DOMPurify.
+// SAFETY: rehype-raw 仍然故意不开 —— 模型输出里的裸 HTML 当文本渲染，
+// 不引入 DOMPurify 也关掉了 XSS 面。
 
 import { memo, useEffect, useMemo, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { Markdown as FacetMarkdown } from "@finddatatechnology/facet-components/adapters/markdown";
 import remarkGfm from "remark-gfm";
 import { Copy, Check, Library } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { showToast } from "@/components/ui/toast";
-import { EChart } from "@/components/EChart";
+import { showToast } from "../ui/toast";
+import { EChart } from "../EChart";
 import { canonicalChartHash, parseChartOption, safeHref, useChatStore } from "@platform/core";
-import { useChartCaptured } from "@/hooks/useResourceStatus";
-import { usePreviewStore } from "@/hooks/usePreviewStore";
-import { baseName, fileLinkRef, fileUrl } from "@/lib/file-preview";
-import { Button } from "@/components/ui/button";
-import { Table } from "@/components/ui/table";
+import { useChartCaptured } from "../../hooks/useResourceStatus";
+import { usePreviewStore } from "../../hooks/usePreviewStore";
+import { baseName, fileLinkRef, fileUrl } from "../../lib/file-preview";
+import { Button } from "../ui/button";
+import { Table } from "../ui/table";
+import { highlightToHtml, resolveLang } from "@finddatatechnology/facet-components/adapters/highlight";
 
-const LANGS = [
-  "typescript",
-  "tsx",
-  "javascript",
-  "jsx",
-  "python",
-  "bash",
-  "shellscript",
-  "json",
-  "markdown",
-  "sql",
-  "html",
-  "css",
-  "diff",
-  "yaml",
-] as const;
-
-// Alias map for common shorthands users write in code fences.
-const LANG_ALIAS: Record<string, (typeof LANGS)[number]> = {
-  ts: "typescript",
-  js: "javascript",
-  py: "python",
-  sh: "bash",
-  shell: "bash",
-  md: "markdown",
-  yml: "yaml",
-};
-
-// Lazy shiki singleton. Loaded on first code block render.
-// Uses the fine-grained /core + engine-oniguruma-wasm + explicit lang imports
-// so the bundle contains ONLY the langs we register — not every one shiki
-// ships. Without this, Vite pulls in ~15 MB of language grammars.
-let highlighterPromise: Promise<import("shiki/core").HighlighterCore> | null = null;
-async function getHighlighter() {
-  if (!highlighterPromise) {
-    highlighterPromise = (async () => {
-      const [{ createHighlighterCore }, { createOnigurumaEngine }] = await Promise.all([
-        import("shiki/core"),
-        import("shiki/engine/oniguruma"),
-      ]);
-      return createHighlighterCore({
-        themes: [
-          import("@shikijs/themes/github-dark-dimmed"),
-          import("@shikijs/themes/github-light"),
-        ],
-        langs: [
-          import("@shikijs/langs/typescript"),
-          import("@shikijs/langs/tsx"),
-          import("@shikijs/langs/javascript"),
-          import("@shikijs/langs/jsx"),
-          import("@shikijs/langs/python"),
-          import("@shikijs/langs/bash"),
-          import("@shikijs/langs/shellscript"),
-          import("@shikijs/langs/json"),
-          import("@shikijs/langs/markdown"),
-          import("@shikijs/langs/sql"),
-          import("@shikijs/langs/html"),
-          import("@shikijs/langs/css"),
-          import("@shikijs/langs/diff"),
-          import("@shikijs/langs/yaml"),
-        ],
-        engine: createOnigurumaEngine(import("shiki/wasm")),
-      });
-    })();
-  }
-  return highlighterPromise;
-}
-
-export const MarkdownEngine = memo(function MarkdownEngine({ text }: { text: string }) {
+// 高亮走组件包唯一的 shiki 适配器（fine-grained：shiki/core + 显式语言），
+// 不再是本文件私有的一份 highlighter —— 编辑器与文档面共用同一个实例。
+export const MarkdownEngine = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="text-[15px] leading-7 text-foreground">
-      <ReactMarkdown
+      <FacetMarkdown
+        text={text}
         remarkPlugins={[remarkGfm]}
         urlTransform={safeHref}
         components={{
@@ -123,9 +58,7 @@ export const MarkdownEngine = memo(function MarkdownEngine({ text }: { text: str
             <blockquote className="my-2 border-l-2 border-border pl-3 text-muted-foreground" {...props} />
           ),
         }}
-      >
-        {text}
-      </ReactMarkdown>
+      />
     </div>
   );
 });
@@ -235,8 +168,7 @@ function HighlightedCode({ code, lang }: { code: string; lang: string }) {
   const { t } = useTranslation();
   const [html, setHtml] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const canonical = (LANG_ALIAS[lang] ?? lang) as (typeof LANGS)[number];
-  const effectiveLang = (LANGS as readonly string[]).includes(canonical) ? canonical : null;
+  const effectiveLang = resolveLang(lang);
 
   useEffect(() => {
     if (!effectiveLang) {
@@ -245,21 +177,10 @@ function HighlightedCode({ code, lang }: { code: string; lang: string }) {
     }
     let live = true;
     (async () => {
-      try {
-        const h = await getHighlighter();
-        // Dual-theme output: shiki emits both palettes as --shiki-light /
-        // --shiki-dark custom properties per token, and CSS picks (see
-        // globals.css). Switching themes is then a repaint, not a re-highlight
-        // — no async work, no re-render, nothing to thread the theme through.
-        const out = h.codeToHtml(code, {
-          lang: effectiveLang,
-          themes: { light: "github-light", dark: "github-dark-dimmed" },
-          defaultColor: false,
-        });
-        if (live) setHtml(out);
-      } catch {
-        if (live) setHtml(null);
-      }
+      // 双主题输出（--shiki-light/--shiki-dark）由适配器统一给出，CSS 用
+      // light-dark() 选一套；换主题只是重绘，不重新高亮。
+      const out = await highlightToHtml(code, effectiveLang);
+      if (live) setHtml(out);
     })();
     return () => {
       live = false;
@@ -292,7 +213,6 @@ function HighlightedCode({ code, lang }: { code: string; lang: string }) {
       {html ? (
         <div
           className="overflow-x-auto px-3 py-2 text-xs [&_pre]:!bg-transparent [&_pre]:!p-0"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: `html` is shiki output — shiki escapes the source text, so this is rendered-highlight HTML, not user HTML
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (

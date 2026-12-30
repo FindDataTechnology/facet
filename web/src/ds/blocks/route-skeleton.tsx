@@ -1,5 +1,5 @@
 import { Skeleton } from "./states-kit"
-import { cn } from "@ds/atoms/cn"
+import { cn } from "../atoms/cn"
 
 // RouteSkeleton — the Suspense fallback for every lazy page (openspec:
 // loading-state-sweep). It mirrors PageShell's header/body spacing so the

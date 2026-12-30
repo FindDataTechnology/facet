@@ -22,10 +22,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
-} from "@/components/ui/dialog";
-import { Tabs } from "@/components/ui/tabs";
-import { PACK_GUIDES, STARTER_TEAMS } from "@/lib/packGuides";
-import { Button } from "@/components/ui/button";
+} from "./ui/dialog";
+import { Tabs } from "./ui/tabs";
+import { PACK_GUIDES, STARTER_TEAMS } from "../lib/packGuides";
+import { Button } from "./ui/button";
 
 const CMDS = [
   { label: "/model", descKey: "composer.cmd.model" },

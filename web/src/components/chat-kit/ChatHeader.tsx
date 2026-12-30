@@ -16,11 +16,11 @@ import { Pencil, X, Check, MoreHorizontal, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useChatStore } from "@platform/core";
 import type { ClientMessage } from "@platform/core";
-import { ChatSessionMenu } from "@/components/ChatSessionMenu";
-import { LocalFileButton } from "@/components/preview/LocalFileButton";
-import { AssistantPicker, presetDisplayName } from "@/components/AssistantPicker";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ChatSessionMenu } from "../ChatSessionMenu";
+import { LocalFileButton } from "../preview/LocalFileButton";
+import { AssistantPicker, presetDisplayName } from "../AssistantPicker";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 
 interface Props {
   // Widened for the header's assistant picker (simplify-chat-and-agents-ia):
@@ -89,7 +89,6 @@ export function ChatHeader({ send }: Props) {
 
   // Sync the draft with the store's current title whenever the active session
   // changes (e.g. the user switches via the sidebar).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `currentSessionId` is a deliberate trigger — draft must reset even when switching between sessions with identical titles
   useEffect(() => {
     setDraft(session?.title || "");
     setEditing(false);

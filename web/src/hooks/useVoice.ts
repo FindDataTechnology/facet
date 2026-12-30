@@ -6,8 +6,8 @@
 // disabled deployment costs no request at all. `refresh()` re-reads after a
 // credential-shaped failure or a settings save.
 import { useEffect, useSyncExternalStore } from "react";
-import { useAppConfig } from "@/hooks/useAppConfig";
-import { fetchVoiceStatus, type VoiceStatus } from "@/lib/voice";
+import { useAppConfig } from "./useAppConfig";
+import { fetchVoiceStatus, type VoiceStatus } from "../lib/voice";
 
 type State = { status: VoiceStatus | null; loaded: boolean; loading: boolean };
 

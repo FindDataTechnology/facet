@@ -2,7 +2,7 @@
 // Shows adoption/consumption counters (abilities / versions / mounts / executions)
 // without turning the catalog into an analytics dashboard.
 import { useEffect, useState } from "react";
-import { getVersionedAbilityStats, type VersionedAbilityStats } from "@/lib/abilities-client";
+import { getVersionedAbilityStats, type VersionedAbilityStats } from "../../lib/abilities-client";
 
 export function AbilityOpsSummary({ zh = true }: { zh?: boolean }) {
   const [stats, setStats] = useState<VersionedAbilityStats | null>(null);

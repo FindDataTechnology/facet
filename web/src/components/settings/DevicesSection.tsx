@@ -14,9 +14,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MonitorSmartphone, RefreshCw, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { QrCode } from "@/components/settings/QrCode";
-import { useAuthStore, withReturnTo } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
+import { QrCode } from "./QrCode";
+import { useAuthStore, withReturnTo } from "../../hooks/useAuth";
+import { Button } from "../ui/button";
 
 type MintState = "loading" | "ready" | "signed-out" | "unavailable" | "error";
 

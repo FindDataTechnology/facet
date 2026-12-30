@@ -5,9 +5,9 @@
 import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle, Clock, Loader2, XCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { parseZhiyuProposal } from "@/lib/zhiyu-proposal";
+import { Button } from "../ui/button";
+import { cn } from "../../lib/utils";
+import { parseZhiyuProposal } from "../../lib/zhiyu-proposal";
 
 type CardState = "pending" | "executing" | "done" | "failed" | "cancelled";
 

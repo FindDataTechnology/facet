@@ -4,10 +4,10 @@
 // abilities are visible instead of silently disappearing from the catalog.
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AbilityOpsSummary } from "@/components/domain/AbilityOpsSummary";
-import { listVersionedAbilities, type VersionedAbilitySummary } from "@/lib/abilities-client";
-import { hydrateDomainAbilities, type DomainPayload } from "@/lib/domainsRender";
-import { localizeDomainLabel } from "@/lib/localizedContent";
+import { AbilityOpsSummary } from "./AbilityOpsSummary";
+import { listVersionedAbilities, type VersionedAbilitySummary } from "../../lib/abilities-client";
+import { hydrateDomainAbilities, type DomainPayload } from "../../lib/domainsRender";
+import { localizeDomainLabel } from "../../lib/localizedContent";
 
 type PortfolioRow = {
   domain: string;

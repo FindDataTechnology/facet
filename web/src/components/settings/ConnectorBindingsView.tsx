@@ -53,11 +53,11 @@ import {
   LoadingState,
   type DataTableColumn,
 } from "@finddatatechnology/facet-components";
-import { useExtensionsStore } from "@/hooks/useExtensionsStore";
-import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
+import { useExtensionsStore } from "../../hooks/useExtensionsStore";
+import { Button } from "../ui/button";
+import { Icon } from "../ui/icon";
 import { groupBindingsByPack, needsRoleMapping, visibleBindings } from "./bindings-view";
-import { Select } from "@/components/ui/select";
+import { Select } from "../ui/select";
 
 export interface BindingRow {
   packId: string;

@@ -1,19 +1,19 @@
 import { ChevronRight, Eye, ListChecks, Loader2, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 import { useChatStore, type Block } from "@platform/core";
-import { usePreviewStore } from "@/hooks/usePreviewStore";
-import { CronToolCard } from "@/components/CronToolCard";
-import { TaskCard } from "@/components/TaskCard";
+import { usePreviewStore } from "../../hooks/usePreviewStore";
+import { CronToolCard } from "../CronToolCard";
+import { TaskCard } from "../TaskCard";
 import { QuestionCard } from "./QuestionCard";
 import { InputRequestCard } from "./InputRequestCard";
 import { ActionCard } from "./ActionCard";
-import { ZhiyuProposalCard } from "@/components/zhiyu/ZhiyuProposalCard";
-import { isZhiyuProposalTool } from "@/lib/zhiyu-proposal";
-import { ConnectCta } from "@/components/ConnectCta";
-import { baseName, fileUrl, producedFilePaths, resolveRef } from "@/lib/file-preview";
+import { ZhiyuProposalCard } from "../zhiyu/ZhiyuProposalCard";
+import { isZhiyuProposalTool } from "../../lib/zhiyu-proposal";
+import { ConnectCta } from "../ConnectCta";
+import { baseName, fileUrl, producedFilePaths, resolveRef } from "../../lib/file-preview";
 import { memo, useEffect, useId, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 // ── Supply annotation index (add-mcp-annotation-overlay D5) ─────────────────
 // One fetch per locale, module-cached: the light {servers, tools} index from

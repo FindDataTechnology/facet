@@ -10,10 +10,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Plus, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { showToast } from "@/components/ui/toast";
+import { Button } from "../ui/button";
+import { showToast } from "../ui/toast";
 import { updateProvider, clientModelFamilyMeta, type ModelEntryInput } from "@platform/core";
-import { Input } from "@/components/ui/input";
+import { Input } from "../ui/input";
 
 interface Props {
   providerId: string;

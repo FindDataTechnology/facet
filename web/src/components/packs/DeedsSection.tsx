@@ -4,7 +4,7 @@
 // 排序）。空数组就是「尚无实测记录」——这是诚实空态，不是待填充的占位。
 // 模板形态另行标注「尚无可追溯的运行实绩」，绝不把模板讲成跑过的实例。
 import { useTranslation } from "react-i18next";
-import type { PackDeeds, PackDeed } from "@/lib/packs-api";
+import type { PackDeeds, PackDeed } from "../../lib/packs-api";
 
 function when(at?: number): string {
   return at ? new Date(at).toLocaleString() : "";

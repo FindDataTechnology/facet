@@ -1,7 +1,7 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { X } from "./icons"
-import { cn } from "@ds/atoms/cn"
+import { cn } from "../atoms/cn"
 import { toastReduce, TOAST_TTL, TOAST_MAX_VISIBLE } from "./toast-core"
 import type { ToastItem, ToastSeverity, ToastState } from "./toast-core"
 

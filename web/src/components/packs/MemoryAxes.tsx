@@ -15,7 +15,7 @@
 // 印出来，读者会以为数据坏了。
 
 import { useTranslation } from "react-i18next";
-import type { SpecPillars } from "@/lib/packs-api";
+import type { SpecPillars } from "../../lib/packs-api";
 
 /** 渲染顺序即阅读顺序：四轴按这个次序，与 `MEMORY_AXES` 的声明序一致。 */
 const AXIS_ORDER = ["store", "read", "write", "process"] as const;

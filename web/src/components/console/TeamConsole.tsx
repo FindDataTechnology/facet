@@ -12,9 +12,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ConsoleBody } from "@/components/console/ConsoleBody";
-import { SkeletonList, ErrorState, EmptyState } from "@/components/ui/states-kit";
-import type { ConsoleSurface, ConsoleViewModel } from "@/components/console/console-types";
+import { ConsoleBody } from "./ConsoleBody";
+import { SkeletonList, ErrorState, EmptyState } from "../ui/states-kit";
+import type { ConsoleSurface, ConsoleViewModel } from "./console-types";
 
 interface TeamConsoleProps {
   fleetId?: string;

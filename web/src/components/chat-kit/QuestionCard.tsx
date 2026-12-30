@@ -15,12 +15,12 @@
 
 import { CircleHelp, Loader2, Send, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 import { useChatStore, type AskAnswerItem, type AskQuestionItem, type Block } from "@platform/core";
-import { wsSend } from "@/hooks/useWebSocket";
+import { wsSend } from "../../hooks/useWebSocket";
 import { memo, useState } from "react";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
+import { Input } from "../ui/input";
+import { Button } from "../ui/button";
 
 type ToolBlockModel = Extract<Block, { kind: "tool" }>;
 

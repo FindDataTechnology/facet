@@ -8,4 +8,4 @@
  * 注：实现唯一在 @ds/atoms / @ds/blocks；本文件只保留 import 路径的转发层。
  */
 // 实现只有一份：@ds/atoms（ds/atoms/tooltip.tsx）。本文件只做转发，不要再写实现。
-export * from "@ds/atoms/tooltip";
+export * from "../../ds/atoms/tooltip";

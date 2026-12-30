@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { X, AlertCircle, Calculator, Users, Cpu, Zap } from "lucide-react";
 import { useChatStore } from "@platform/core";
 import { aggregateConversationUsage, estimateCost, type AggregatedUsage, type CostEstimate, type PriceEntry } from "@platform/core";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 
 interface Props {
   /** Whether the panel is open. */

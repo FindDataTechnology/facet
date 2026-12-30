@@ -18,13 +18,13 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { cadenceToDraft, emptyCadenceDraft, resolveCadence, type CadenceDraft } from "@/lib/cadence-draft";
-import type { DocMember } from "@/lib/member-agents-projection";
-import { Select } from "@/components/ui/select";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Textarea } from "../ui/textarea";
+import { cadenceToDraft, emptyCadenceDraft, resolveCadence, type CadenceDraft } from "../../lib/cadence-draft";
+import type { DocMember } from "../../lib/member-agents-projection";
+import { Select } from "../ui/select";
 
 export interface PostDrawerValue {
   title: string;
@@ -67,7 +67,6 @@ export function PostDrawer({
 
   // Re-seed when the selected post changes (never carry one post's edits into
   // another's form — the same rule the AI draft overlay applies to drafts).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-seed keyed on identity is the intent
   useEffect(() => setValue(fromMember(member)), [member?.ref]);
 
   if (!member) return null;
@@ -203,7 +202,6 @@ export function PostDrawer({
           <Label>{t("studio.post.kpiSlots")}</Label>
           <div className="mt-1 space-y-1">
             {value.kpiSlots.map((s, i) => (
-              /* biome-ignore lint/suspicious/noArrayIndexKey: positional rows of an editable list */
               <div key={i} className="flex items-center gap-1">
                 <Input
                   className="font-mono text-xs"

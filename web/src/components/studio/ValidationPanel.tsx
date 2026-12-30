@@ -7,12 +7,12 @@
 // text only — never a guess.
 import { useTranslation } from "react-i18next";
 import { Copy, MapPin, TriangleAlert } from "lucide-react";
-import { showToast } from "@/components/ui/toast";
-import type { ValidationVerdict } from "@/lib/blueprint-api";
-import { codeSummaryKey } from "@/lib/error-codes";
-import { recordStudioMetric } from "@/lib/studio-metrics";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { showToast } from "../ui/toast";
+import type { ValidationVerdict } from "../../lib/blueprint-api";
+import { codeSummaryKey } from "../../lib/error-codes";
+import { recordStudioMetric } from "../../lib/studio-metrics";
+import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 
 // Entry-less manifest errors whose field is unambiguous on this surface:
 // the assembled manifest's name/description come from boundary.name/oneLine.
@@ -84,7 +84,6 @@ export function ValidationPanel({ verdict, verifying, docId }: { verdict: Valida
             const summaryKey = codeSummaryKey(e.code);
             return (
               <li
-                /* biome-ignore lint/suspicious/noArrayIndexKey: flat error rows, never reordered */
                 key={i}
                 className="flex items-start gap-1 rounded-md border border-destructive/40 bg-destructive/5 px-2 py-1 text-xs"
                 data-testid="ws-validation-error"

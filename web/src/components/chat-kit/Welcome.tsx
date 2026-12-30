@@ -14,7 +14,7 @@
 
 import { useState, type ComponentType, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 export interface WelcomeSuggestion {
   key: string;

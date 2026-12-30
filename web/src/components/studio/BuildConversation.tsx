@@ -9,11 +9,11 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { MessageBubble } from "@/components/chat-kit/MessageBubble";
-import { UserTurn } from "@/components/chat-kit/UserTurn";
+import { Button } from "../ui/button";
+import { MessageBubble } from "../chat-kit/MessageBubble";
+import { UserTurn } from "../chat-kit/UserTurn";
 import { AdoptPanel, draftFields, type DraftField } from "./AdoptPanel";
-import { Textarea } from "@/components/ui/textarea";
+import { Textarea } from "../ui/textarea";
 
 export interface BuildTurn {
   prompt: string;

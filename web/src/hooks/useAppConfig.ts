@@ -3,10 +3,10 @@
 // re-exports the store's API so existing importers keep working.
 import { useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { getAppConfig, subscribeAppConfig, type AppConfig } from "@/lib/app-config-store";
+import { getAppConfig, subscribeAppConfig, type AppConfig } from "../lib/app-config-store";
 
 export type { AppConfig };
-export { loadAppConfig } from "@/lib/app-config-store";
+export { loadAppConfig } from "../lib/app-config-store";
 
 export function useAppConfig(): AppConfig {
   return useSyncExternalStore(subscribeAppConfig, getAppConfig, getAppConfig);

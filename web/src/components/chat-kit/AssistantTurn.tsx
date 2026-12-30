@@ -9,20 +9,20 @@ import { memo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, Loader2, RefreshCw, Square, Terminal, TriangleAlert, Volume2 } from "lucide-react";
 import { groupTurnBlocks, useChatStore, type AssistantTurnWithSendAt, fmtTokens, fmtUsageDetail } from "@platform/core";
-import { useBranding } from "@/hooks/useAppConfig";
-import { useVoice } from "@/hooks/useVoice";
-import { speechPlayer, synthesizeSpeech, VoiceError } from "@/lib/voice";
-import { showToast } from "@/components/ui/toast";
+import { useBranding } from "../../hooks/useAppConfig";
+import { useVoice } from "../../hooks/useVoice";
+import { speechPlayer, synthesizeSpeech, VoiceError } from "../../lib/voice";
+import { showToast } from "../ui/toast";
 import { Markdown } from "./Markdown";
 import { ActivityGroup } from "./ActivityGroup";
 import { TurnAttribution, type TurnStatus } from "./TurnAttribution";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolBlock } from "./ToolBlock";
-import { ConnectCta } from "@/components/ConnectCta";
+import { ConnectCta } from "../ConnectCta";
 import { SkillBlock } from "./SkillBlock";
 import { TurnArtifactStrip } from "./TurnArtifactStrip";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 
 function AssistantTurnBase({
   turn,

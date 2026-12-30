@@ -10,9 +10,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Icon } from "@/components/ui/icon";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Icon } from "../ui/icon";
 import type { CiyuanAccountConnection } from "@platform/core";
 import {
   connectCiyuanAccount,

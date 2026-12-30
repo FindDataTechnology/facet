@@ -6,11 +6,11 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useExtensionsStore } from "@/hooks/useExtensionsStore";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Icon } from "@/components/ui/icon";
+import { useExtensionsStore } from "../../hooks/useExtensionsStore";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Icon } from "../ui/icon";
 
 interface RegistryConnectPanelProps {
   // compact: dialog variant — no outer card, no disconnect button (the install

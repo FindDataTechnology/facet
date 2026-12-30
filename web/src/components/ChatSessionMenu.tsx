@@ -11,12 +11,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
 import { createShare, listShares, revokeShare, type ShareInfo } from "@platform/core";
 import { useChatStore } from "@platform/core";
-import { SessionToPresetDialog } from "@/components/SessionToPresetDialog";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { SessionToPresetDialog } from "./SessionToPresetDialog";
+import { cn } from "../lib/utils";
+import { Button } from "./ui/button";
 
 interface Props {
   sessionId: string;

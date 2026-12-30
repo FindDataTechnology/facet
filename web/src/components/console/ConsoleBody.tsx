@@ -14,10 +14,10 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/states-kit";
-import { StatusPill } from "@/components/ui/status-pill";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
+import { EmptyState } from "../ui/states-kit";
+import { StatusPill } from "../ui/status-pill";
 import {
   MEMBER_STATUS_KIND,
   type ConsoleBlockView,
@@ -29,10 +29,10 @@ import {
   type ConsoleTeamData,
   type ConsoleViewModel,
   type ConsoleWaveData,
-} from "@/components/console/console-types";
+} from "./console-types";
 // The declared contract renders through the SAME components the market detail
 // page uses — one declaration must not acquire two readings across two pages.
-import { AcceptanceSection, MonitoringSection } from "@/components/packs/ContractSections";
+import { AcceptanceSection, MonitoringSection } from "../packs/ContractSections";
 
 // A renderer receives the block and narrows `data` itself. No generics: a new
 // block adds its own narrowing. `onAnswerDecision` is present only on a host that

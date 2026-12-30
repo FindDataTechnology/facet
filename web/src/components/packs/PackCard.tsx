@@ -20,12 +20,12 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { PackSummary } from "@/lib/packs-api";
-import { Badge } from "@/components/packs/Badge";
-import { StatusPill } from "@/components/ui/status-pill";
-import { SiteMark } from "@/components/ui/site-mark";
-import { firstSentence, markCharOf } from "@/lib/packIdentity";
-import type { PackRelation } from "@/lib/packRelation";
+import type { PackSummary } from "../../lib/packs-api";
+import { Badge } from "./Badge";
+import { StatusPill } from "../ui/status-pill";
+import { SiteMark } from "../ui/site-mark";
+import { firstSentence, markCharOf } from "../../lib/packIdentity";
+import type { PackRelation } from "../../lib/packRelation";
 
 export function PackCard({
   pack,

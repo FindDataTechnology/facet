@@ -34,18 +34,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link2, AlertCircle } from "lucide-react";
 import { ErrorState, LoadingState } from "@finddatatechnology/facet-components";
-import { cn } from "@/lib/utils";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { StatusPill } from "@/components/ui/status-pill";
-import type { StatusKind } from "@/lib/statusTokens";
+import { cn } from "../../lib/utils";
+import { Card } from "../ui/card";
+import { Button } from "../ui/button";
+import { StatusPill } from "../ui/status-pill";
+import type { StatusKind } from "../../lib/statusTokens";
 import {
   fetchConnections,
   type Connection,
   type ConnectionsPayload,
   type DoorId,
-} from "@/lib/credential-doors-api";
-import { hasConnectPanel } from "@/lib/connect-panels";
+} from "../../lib/credential-doors-api";
+import { hasConnectPanel } from "../../lib/connect-panels";
 import { settingsPath } from "./sections";
 
 //: UI 三态。服务端另有 `stale`（连过但失效）——它不是"没连"，要分开说。

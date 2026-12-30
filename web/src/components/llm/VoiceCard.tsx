@@ -10,14 +10,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Mic, Play } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { showToast } from "@/components/ui/toast";
-import { refreshVoiceStatus, useVoice } from "@/hooks/useVoice";
-import { fetchVoiceCatalog, previewVoice, speechPlayer, updateVoiceConfig, voiceEntryLabel, VoiceError, type VoiceCatalog, type VoiceConfig } from "@/lib/voice";
-import { Select } from "@/components/ui/select";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Switch } from "../ui/switch";
+import { showToast } from "../ui/toast";
+import { refreshVoiceStatus, useVoice } from "../../hooks/useVoice";
+import { fetchVoiceCatalog, previewVoice, speechPlayer, updateVoiceConfig, voiceEntryLabel, VoiceError, type VoiceCatalog, type VoiceConfig } from "../../lib/voice";
+import { Select } from "../ui/select";
 
 const FORMATS = ["mp3", "wav", "opus", "aac", "flac"];
 

@@ -21,43 +21,43 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Blocks, PanelLeft, PanelRight, Pencil, Plus, Sparkles, X } from "lucide-react";
 import { useChatStore } from "@platform/core";
-import { useAuthStore } from "@/hooks/useAuth";
-import { useExtensionsStore } from "@/hooks/useExtensionsStore";
-import { useCollapsibleRail } from "@/hooks/useCollapsibleRail";
-import * as bp from "@/lib/blueprint-api";
-import type { Blueprint, BlueprintContent, BlueprintSummary, TrialReport, ValidationVerdict } from "@/lib/blueprint-api";
-import type { PackManifestAgent, PackManifestMcp, PackManifestSkill } from "@/lib/packs-api";
-import { trialHandoffHref } from "@/lib/trialHandoff";
-import { AgentSpecSheet } from "@/components/packs/AgentSpecSheet";
-import { AgentBucketsEditor } from "@/components/studio/AgentBucketsEditor";
-import { DocumentLibrary, DOC_STATUS_TONE } from "@/components/studio/DocumentLibrary";
-import { LifecycleRibbon } from "@/components/studio/LifecycleRibbon";
-import { ValidationPanel } from "@/components/studio/ValidationPanel";
-import { AiDraftOverlay, type DraftField } from "@/components/studio/AiDraftOverlay";
-import { BuildConversation } from "@/components/studio/BuildConversation";
-import { buildConversationEnabled } from "@/lib/build-conversation-flag";
-import { draftThreadBody, withDraftTurn, type DraftTurnSummary } from "@/lib/studio-draft-thread";
-import { PostDrawer } from "@/components/studio/PostDrawer";
-import { AcceptanceEditor, type AcceptanceRow } from "@/components/studio/AcceptanceEditor";
-import { addPost, removePost, type DocAgent, type DocMember } from "@/lib/member-agents-projection";
-import { FleetGraph } from "@/components/FleetGraph";
-import { teamRibbon } from "@/lib/workspace-lifecycle";
-import { projectFleetDocCanvas, applyDraftEdgesToFleet, edgeKeyOf, type DraftEdgeOp } from "@/lib/workspace-canvas";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { StatusPill } from "@/components/ui/status-pill";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { showToast } from "@/components/ui/toast";
-import { useDocSoftLock } from "@/lib/workspace-soft-lock";
-import { recordStudioMetric } from "@/lib/studio-metrics";
-import { cn } from "@/lib/utils";
-import { Select } from "@/components/ui/select";
+import { useAuthStore } from "../hooks/useAuth";
+import { useExtensionsStore } from "../hooks/useExtensionsStore";
+import { useCollapsibleRail } from "../hooks/useCollapsibleRail";
+import * as bp from "../lib/blueprint-api";
+import type { Blueprint, BlueprintContent, BlueprintSummary, TrialReport, ValidationVerdict } from "../lib/blueprint-api";
+import type { PackManifestAgent, PackManifestMcp, PackManifestSkill } from "../lib/packs-api";
+import { trialHandoffHref } from "../lib/trialHandoff";
+import { AgentSpecSheet } from "../components/packs/AgentSpecSheet";
+import { AgentBucketsEditor } from "../components/studio/AgentBucketsEditor";
+import { DocumentLibrary, DOC_STATUS_TONE } from "../components/studio/DocumentLibrary";
+import { LifecycleRibbon } from "../components/studio/LifecycleRibbon";
+import { ValidationPanel } from "../components/studio/ValidationPanel";
+import { AiDraftOverlay, type DraftField } from "../components/studio/AiDraftOverlay";
+import { BuildConversation } from "../components/studio/BuildConversation";
+import { buildConversationEnabled } from "../lib/build-conversation-flag";
+import { draftThreadBody, withDraftTurn, type DraftTurnSummary } from "../lib/studio-draft-thread";
+import { PostDrawer } from "../components/studio/PostDrawer";
+import { AcceptanceEditor, type AcceptanceRow } from "../components/studio/AcceptanceEditor";
+import { addPost, removePost, type DocAgent, type DocMember } from "../lib/member-agents-projection";
+import { FleetGraph } from "../components/FleetGraph";
+import { teamRibbon } from "../lib/workspace-lifecycle";
+import { projectFleetDocCanvas, applyDraftEdgesToFleet, edgeKeyOf, type DraftEdgeOp } from "../lib/workspace-canvas";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import { Textarea } from "../components/ui/textarea";
+import { StatusPill } from "../components/ui/status-pill";
+import { ConfirmDialog } from "../components/ui/confirm-dialog";
+import { showToast } from "../components/ui/toast";
+import { useDocSoftLock } from "../lib/workspace-soft-lock";
+import { recordStudioMetric } from "../lib/studio-metrics";
+import { cn } from "../lib/utils";
+import { Select } from "../components/ui/select";
 
 // 6.1: the writable team graph rides the SHARED FleetCanvas — lazy-loaded so
 // the @xyflow chunk never enters the workspace's first paint (same seam the
 // fleets page uses; the risk note in design D6 keeps this a hard gate).
-const FleetCanvas = lazy(() => import("@/components/fleet/FleetCanvas").then((m) => ({ default: m.FleetCanvas })));
+const FleetCanvas = lazy(() => import("../components/fleet/FleetCanvas").then((m) => ({ default: m.FleetCanvas })));
 
 function SectionCard({ title, children, testid, anchor }: { title: string; children: React.ReactNode; testid: string; anchor?: string }) {
   return (
@@ -434,7 +434,6 @@ export function AgentStudioPage({
   const docParam = searchParams.get("doc");
   const forkParam = searchParams.get("fork");
   const newParam = searchParams.get("new");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: seed once per param value
   useEffect(() => {
     void (async () => {
       if (docParam) {
@@ -1219,7 +1218,6 @@ export function AgentStudioPage({
                     <SectionCard title={t("studio.blueprint.sources")} testid="ws-sources" anchor="dataSources">
                     <div className="space-y-1">
                       {(content.dataSources ?? []).map((s, i) => (
-                        /* biome-ignore lint/suspicious/noArrayIndexKey: positional rows of an ordered ref list */
                         <div key={i} className="flex items-center gap-2">
                           <Select unstyled
                             className="max-w-44 rounded-md border border-border bg-background px-2 py-1 text-xs"

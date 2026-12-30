@@ -7,8 +7,8 @@
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Link2 } from "lucide-react";
-import { settingsPath } from "@/components/settings/sections";
-import { Button } from "@/components/ui/button";
+import { settingsPath } from "./settings/sections";
+import { Button } from "./ui/button";
 
 export function ConnectCta({ panel, testId }: { panel: string; testId?: string }) {
   const { t } = useTranslation();

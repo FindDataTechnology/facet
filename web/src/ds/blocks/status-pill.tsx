@@ -1,5 +1,5 @@
 import * as React from "react"
-import { cn } from "@ds/atoms/cn"
+import { cn } from "../atoms/cn"
 // StatusKind 是这一组件自己的类型，不依赖宿主 lib：六个态是契约，不是某个仓的配色表。
 export type StatusKind = "running" | "paused" | "failed" | "waiting" | "unknown" | "neutral"
 

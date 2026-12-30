@@ -23,7 +23,7 @@ import { useNavigate } from "react-router-dom";
 import { Users, Bot, ArrowRight } from "lucide-react";
 import { useChatStore } from "@platform/core";
 import type { ClientMessage } from "@platform/core";
-import { Button } from "@/components/ui/button";
+import { Button } from "./ui/button";
 
 interface Observation {
   observations: string[];

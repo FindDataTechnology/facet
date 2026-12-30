@@ -11,9 +11,9 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import * as api from "@/lib/packs-api";
-import type { PackVersionRow } from "@/lib/packs-api";
-import { Button } from "@/components/ui/button";
+import * as api from "../../lib/packs-api";
+import type { PackVersionRow } from "../../lib/packs-api";
+import { Button } from "../ui/button";
 
 interface Props {
   packId: string;

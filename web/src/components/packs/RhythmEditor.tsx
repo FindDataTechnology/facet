@@ -6,11 +6,11 @@
 
 import { useTranslation } from "react-i18next";
 import { Plus, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
-import { Select } from "@/components/ui/select";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import { cn } from "../../lib/utils";
+import { Select } from "../ui/select";
 
 export interface RhythmEntry {
   every?: string;
@@ -58,7 +58,6 @@ export function RhythmEditor({
       {entries.map((e, i) => {
         const invalid = !rhythmEntryValid(e);
         return (
-          /* biome-ignore lint/suspicious/noArrayIndexKey: rows are fully controlled by the parent array and entries carry no identity field */
           <div key={i}
             className={cn(
               "border rounded-md p-2 space-y-1.5",

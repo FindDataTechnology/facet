@@ -13,7 +13,7 @@
 
 import { CheckCircle2, CircleHelp, Clock3, Loader2, Send, Upload, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 import {
   useChatStore,
   type Block,
@@ -22,10 +22,10 @@ import {
   type InputRequestView,
 } from "@platform/core";
 import { memo, useMemo, useState } from "react";
-import { Textarea } from "@/components/ui/textarea"
-import { Input } from "@/components/ui/input";;
-import { Checkbox } from "@/components/ui/checkbox";
-import { Button } from "@/components/ui/button";
+import { Textarea } from "../ui/textarea"
+import { Input } from "../ui/input";;
+import { Checkbox } from "../ui/checkbox";
+import { Button } from "../ui/button";
 
 type ToolBlockModel = Extract<Block, { kind: "tool" }>;
 

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "../components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -18,14 +18,14 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "@/components/ui/dialog";
-import { PageShell } from "@/components/ui/page-shell";
-import { EmptyState, ErrorState, SkeletonList } from "@/components/ui/states-kit";
-import { ProviderCard } from "@/components/llm/ProviderCard";
-import { ProviderForm, type ProviderFormValue } from "@/components/llm/ProviderForm";
-import { VoiceCard } from "@/components/llm/VoiceCard";
-import { showToast } from "@/components/ui/toast";
-import { useAuthStore } from "@/hooks/useAuth";
+} from "../components/ui/dialog";
+import { PageShell } from "../components/ui/page-shell";
+import { EmptyState, ErrorState, SkeletonList } from "../components/ui/states-kit";
+import { ProviderCard } from "../components/llm/ProviderCard";
+import { ProviderForm, type ProviderFormValue } from "../components/llm/ProviderForm";
+import { VoiceCard } from "../components/llm/VoiceCard";
+import { showToast } from "../components/ui/toast";
+import { useAuthStore } from "../hooks/useAuth";
 import {
   listProviders,
   createProvider,

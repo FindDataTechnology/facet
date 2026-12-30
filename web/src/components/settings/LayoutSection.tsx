@@ -32,10 +32,10 @@ import {
   SETTINGS_SURFACES,
 } from "@platform/core";
 
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 import { hideable, toggleHidden, withRoleValue } from "./layout-view";
-import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import { Button } from "../ui/button";
+import { Select } from "../ui/select";
 
 interface LayoutConfig {
   defaultPreset: string | null;

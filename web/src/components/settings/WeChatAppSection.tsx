@@ -16,9 +16,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, Smartphone, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { QrCode } from "@/components/settings/QrCode";
-import { useAuthStore, withReturnTo } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
+import { QrCode } from "./QrCode";
+import { useAuthStore, withReturnTo } from "../../hooks/useAuth";
+import { Button } from "../ui/button";
 
 // "loading" and "ready" are the live path; the rest are terminal states the
 // section renders as a hint. `expired` is derived from the clock, not a state.

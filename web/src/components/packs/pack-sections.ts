@@ -4,7 +4,7 @@
 // .tsx 在 node 下不能直接 import，而「章节由包实际声明的东西决定」这条恰恰最该被测。
 
 // 只用到形状，不引入运行时依赖
-import type { PackDetail } from "@/lib/packs-api";
+import type { PackDetail } from "../../lib/packs-api";
 
 export type DetailSection = { id: string; labelKey: string };
 

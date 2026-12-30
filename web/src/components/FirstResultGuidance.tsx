@@ -13,10 +13,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Check, Loader2, Users, X } from "lucide-react";
-import { STARTER_TEAMS } from "@/lib/packGuides";
-import { IS_DESKTOP } from "@/lib/environment";
-import { installPack, subscribePack } from "@/lib/packs-api";
-import { Button } from "@/components/ui/button";
+import { STARTER_TEAMS } from "../lib/packGuides";
+import { IS_DESKTOP } from "../lib/environment";
+import { installPack, subscribePack } from "../lib/packs-api";
+import { Button } from "./ui/button";
 
 const PREFERRED = STARTER_TEAMS.find((t) => t.role === "preferred") ?? STARTER_TEAMS[0];
 

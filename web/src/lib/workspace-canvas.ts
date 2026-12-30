@@ -14,9 +14,9 @@
 // through the EXISTING publish-gate validation chain — an illegal merge is
 // rejected and the caller restores the snapshot.
 
-import type { BlueprintContent } from "@/lib/blueprint-api";
-import type { CanvasPost } from "@/components/fleet/FleetCanvas";
-import type { GraphEdge } from "@/components/FleetGraph";
+import type { BlueprintContent } from "./blueprint-api";
+import type { CanvasPost } from "../components/fleet/FleetCanvas";
+import type { GraphEdge } from "../components/FleetGraph";
 
 // Template target kinds → live member kinds (the same substitution the server's
 // TARGET_KIND_TO_MEMBER_KIND table performs at provision time).

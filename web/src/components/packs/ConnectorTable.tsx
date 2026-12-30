@@ -11,8 +11,8 @@
 // facet/web/DESIGN.md §8 要求窄屏不出现横向滚动。
 
 import { useTranslation } from "react-i18next";
-import type { SpecBinding } from "@/components/packs/AgentSpecSheet";
-import { Table } from "@/components/ui/table";
+import type { SpecBinding } from "./AgentSpecSheet";
+import { Table } from "../ui/table";
 
 /** 一个绑定的读面事实。缺就是缺——不补默认值。 */
 function fields(b: SpecBinding): {

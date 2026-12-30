@@ -11,13 +11,13 @@
 import { useEffect, useState } from "react";
 import { Paintbrush } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useAppConfig, loadAppConfig } from "@/hooks/useAppConfig";
-import { LOCALE_DISPLAY_NAMES, SUPPORTED_LOCALES, type Locale } from "@/i18n/config";
-import type { LoginHeroEntry, LoginHeroLink } from "@/lib/login-hero";
-import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { useAppConfig, loadAppConfig } from "../../hooks/useAppConfig";
+import { LOCALE_DISPLAY_NAMES, SUPPORTED_LOCALES, type Locale } from "../../i18n/config";
+import type { LoginHeroEntry, LoginHeroLink } from "../../lib/login-hero";
+import { Button } from "../ui/button";
+import { Select } from "../ui/select";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 
 const FIELDS = [
   { key: "companyName", labelKey: "settings.branding.companyName", hintKey: null },

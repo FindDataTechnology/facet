@@ -12,7 +12,7 @@
 // English value instead of the raw key - the UI never breaks.
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import en from "@/locales/en/common.json";
+import en from "../locales/en/common.json";
 import { resolveLocale, DEFAULT_LOCALE, localeDirection, type Locale } from "./config";
 
 const LOCALE_MODULES = import.meta.glob<{ default: Record<string, unknown> }>(

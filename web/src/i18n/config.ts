@@ -5,7 +5,7 @@
 // not a code edit. Every registered locale is labeled in its own language in
 // the switcher. `en` is the source-of-truth and default fallback bundle.
 
-import localeRegistry from "@/locales/registry.json";
+import localeRegistry from "../locales/registry.json";
 
 export interface LocaleEntry {
   code: string;

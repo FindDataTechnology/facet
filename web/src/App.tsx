@@ -66,6 +66,9 @@ function writeNavState(state: NavState): void {
   }
 }
 
+const WorkbenchPage = lazy(() =>
+  import("@/pages/WorkbenchPage").then((m) => ({ default: m.WorkbenchPage })),
+);
 const FacetComponentsSentinel = lazy(() =>
   import("@/pages/FacetComponentsSentinel").then((m) => ({ default: m.FacetComponentsSentinel })),
 );
@@ -77,6 +80,9 @@ const DocumentsPage = lazy(() =>
 // lazy import goes with it (the page module stays single-sourced for the facet
 // host, web/ tree alias `@`).
 const AgentMarketPage = lazy(() => import("@/pages/AgentMarketPage").then((m) => ({ default: m.AgentMarketPage })));
+const WorkbenchRoute = lazy(() =>
+  import("@/pages/WorkbenchRoute").then((m) => ({ default: m.WorkbenchRoute })),
+);
 const DomainsPage = lazy(() => import("@/pages/DomainsPage").then((m) => ({ default: m.DomainsPage })));
 const DomainDetailPage = lazy(() => import("@/pages/DomainDetailPage").then((m) => ({ default: m.DomainDetailPage })));
 const AbilityCatalogPage = lazy(() => import("@/pages/AbilityCatalogPage").then((m) => ({ default: m.AbilityCatalogPage })));
@@ -563,6 +569,9 @@ export default function App() {
                 cannot make. Unmatched paths land the same way, so a stale
                 bookmark cannot bypass the role's first screen. */}
             <Route path="/" element={<LandingGate />} />
+            {/* 工作台首页 (redesign-tide-workbench D2): the default landing and the
+                five-zone IA's first door. All legacy routes below stay valid. */}
+            <Route path="/workbench" element={<WorkbenchPage />} />
             {/* One route with an OPTIONAL session param: navigating /chat ↔
                 /chat/:id must NOT remount ChatPage — a remount re-runs the
                 deep-link effect, which re-sends switch_session and fights the
@@ -663,6 +672,8 @@ export default function App() {
 
             <Route path="/office" element={<OfficeDocsPage />} />
             <Route path="/sentinel/facet-components" element={<FacetComponentsSentinel />} />
+            {/* Workbench runtime (add-workbench-runtime): spec-driven board, same spec dir as FACET. */}
+            <Route path="/workbench/:specId" element={<WorkbenchRoute />} />
             <Route path="/documents" element={<Navigate to={knowledgeAccess.route ? "/knowledge" : "/chat"} replace />} />
             <Route path="/external/:appId" element={<ExternalServicePage />} />
 

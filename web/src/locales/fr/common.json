@@ -60,7 +60,8 @@
     "labelValue": "{{label}} : {{value}}",
     "withCount": "{{label}} ({{count}})",
     "withDetail": "{{label}} ({{detail}})",
-    "parens": "({{text}})"
+    "parens": "({{text}})",
+    "objectFocusMissing": "Cet objet n’existe plus"
   },
   "nav": {
     "inbox": "Boîte",
@@ -105,7 +106,19 @@
     "projects": "Projets",
     "comm": "Centre d'échanges",
     "primaryMobile": "Navigation principale",
-    "more": "Plus"
+    "more": "Plus",
+    "workbench": "Espace de travail",
+    "office": "Documents",
+    "abilities": "Capacités",
+    "domains": "Domaines",
+    "product-blueprints": "Plans produit",
+    "zone": {
+      "workbench": "Espace de travail",
+      "chat": "Discussion",
+      "assets": "Actifs",
+      "capabilities": "Capacités",
+      "run": "Exécution et collaboration"
+    }
   },
   "trace": {
     "title": "Traçage",
@@ -2335,7 +2348,8 @@
       "mypacks": "Mes graphiques",
       "rbac": "Permissions",
       "comm": "Centre d'échanges",
-      "infra": "Infrastructure"
+      "infra": "Infrastructure",
+      "home": "Espace de travail"
     },
     "account": {
       "menuLabel": "Compte",
@@ -8274,6 +8288,9 @@
       "facesLabel": "(fr) Entry points",
       "uses": "(fr) Capabilities used ({{count}})",
       "readSolution": "(fr) View solution"
+    },
+    "recruitment": {
+      "browse": "Candidatures"
     }
   },
   "recruitmentProvenance": {
@@ -8711,5 +8728,125 @@
     "runtimeUpToDate": "À jour",
     "runtimePending": "Mise à jour {{sha}} en attente",
     "runtimeDiskWarn": "Disque faible"
+  },
+  "facetNav": {
+    "abilities": "Capacités",
+    "abilitiesCatalog": "Catalogue",
+    "abilitiesBoard": "Portefeuille",
+    "resources": "Ressources",
+    "dashboards": "Tableaux de bord",
+    "console": "Console",
+    "consoleHint": "Studio, équipes, infrastructure, accès, échanges et réglages",
+    "groupHint": "Autres entrées de ce groupe"
+  },
+  "facetHome": {
+    "title": "Espace de travail",
+    "greeting": "Bon retour, {{email}}",
+    "subtitle": "Vos tableaux de bord, capacités et données commencent ici. L’assemblage est sous Ressources, l’exploitation et la gouvernance sous Console.",
+    "actions": {
+      "dashboards": "Ouvrir les tableaux",
+      "abilities": "Parcourir les capacités",
+      "packs": "Marché d’agents"
+    },
+    "stats": {
+      "label": "En un coup d’œil",
+      "boards": "Tableaux",
+      "specs": "Modèles d’atelier",
+      "abilities": "Capacités",
+      "domains": "Domaines"
+    },
+    "boards": {
+      "title": "Tableaux de bord",
+      "hint": "Surfaces de la plateforme et des couches, une par une ; celles des packs sont groupées sous Packs installés plus bas",
+      "open": "Ouvrir l’atelier des tableaux",
+      "emptyTitle": "Aucun tableau à ouvrir",
+      "emptyHint": "Les tableaux viennent de déclarations de la plateforme ou des packs installés ; sans les deux, ce bloc reste vide.",
+      "more": "{{shown}} sur {{total}} affichés"
+    },
+    "specs": {
+      "title": "Modèles d’atelier",
+      "hint": "Tableaux workbench-spec/1 — une seule spec, rendue à l’identique sur les deux hôtes",
+      "meta": "{{groups}} groupes",
+      "emptyTitle": "Aucun modèle d’atelier",
+      "emptyHint": "Le répertoire de specs est vide ou illisible ; ce bloc ne liste que des specs existantes."
+    },
+    "abilities": {
+      "title": "Carte des capacités",
+      "hint": "Les capacités par domaine ; chaque domaine porte ses capacités et ses liens de tableau",
+      "open": "Ouvrir le catalogue",
+      "count": "{{count}} capacités",
+      "emptyTitle": "Catalogue illisible",
+      "emptyHint": "Le catalogue vient de /api/ability-catalog ; en cas d’échec, ce bloc n’invente aucun chiffre."
+    },
+    "packs": {
+      "title": "Packs installés",
+      "hint": "Les packs installés et les surfaces qu’ils apportent",
+      "open": "Gérer les packs",
+      "views": "{{count}} vues",
+      "emptyTitle": "Aucun pack installé",
+      "emptyHint": "Installez-en un depuis le marché et ses tableaux apparaîtront ci-dessus."
+    },
+    "partial": "Certaines lectures ont échoué : {{faces}} (ces blocs affichent des valeurs par défaut, pas des données vides)",
+    "faces": {
+      "dashboards": "catalogue des tableaux",
+      "mypacks": "packs installés",
+      "specs": "modèles d’atelier",
+      "catalog": "catalogue des capacités"
+    },
+    "error": {
+      "load": "L’accueil de l’espace de travail n’a pu lire aucune source ({{reason}})"
+    },
+    "sourcePack": "PACK"
+  },
+  "workbench": {
+    "title": "Espace de travail",
+    "subtitle": "Ce qui vous attend, ce qui tourne et ce qui bloque, sur une seule page.",
+    "refresh": "Actualiser",
+    "retry": "Réessayer",
+    "loading": "Chargement…",
+    "notLoaded": "Non chargé",
+    "asOf": "À {{time}} · chaque source se rafraîchit séparément",
+    "viewAll": "Tout voir",
+    "waiting": {
+      "title": "En attente de vous",
+      "high": "Haute",
+      "empty": "Rien ne vous attend",
+      "emptyHint": "Les nouveaux éléments, validations et signatures apparaîtront ici.",
+      "open": "Ouvrir la boîte",
+      "actionFailed": "Action échouée, réessayez",
+      "laneErrors": "{{n}} source(s) de boîte ont échoué ; le résultat peut être incomplet"
+    },
+    "active": {
+      "title": "En cours",
+      "flows": "Cartes de flux",
+      "fleets": "Équipes d’agents",
+      "inbox": "Boîte en cours",
+      "cron": "Automatisations",
+      "count": "{{n}}"
+    },
+    "blocked": {
+      "title": "Bloqué ou en erreur",
+      "inboxLanes": "Sources de boîte en échec",
+      "machines": "Machines hors ligne ou silencieuses",
+      "flows": "Cartes bloquées / en échec",
+      "cron": "Automatisations en échec",
+      "none": "Aucun",
+      "sourceError": "Échec de lecture"
+    },
+    "workspace": {
+      "title": "Mon espace de travail",
+      "projects": "Projets",
+      "machines": "Machines",
+      "resources": "Résultats récents",
+      "sessions": "Discussions récentes",
+      "noProjects": "Aucun projet",
+      "noResources": "Aucun résultat",
+      "noSessions": "Aucune discussion",
+      "untitledSession": "Discussion sans titre",
+      "projectSessions": "{{n}} discussions",
+      "projectPending": "{{n}} en attente",
+      "machinesSummary": "{{online}} / {{total}} en ligne",
+      "moreResources": "{{n}} résultats au total"
+    }
   }
 }

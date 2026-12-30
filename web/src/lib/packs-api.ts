@@ -9,7 +9,7 @@
 // (pack-install-server-side-manifest — the browser never carries manifest
 // bodies, which the edge WAF rejects).
 
-import i18n from "@/i18n";
+import i18n from "../i18n/index";
 
 // Display locale for market/installed reads (add-pack-locale-tracks B): the
 // server owns resolution and the zh fallback; the client only states its UI

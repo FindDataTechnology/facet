@@ -10,11 +10,11 @@
 import { CalendarClock, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ConfirmDialog } from "./ui/confirm-dialog";
 import { useCronStore, type Block, type CronJob } from "@platform/core";
-import { describeJobSchedule } from "@/lib/cron-text";
-import { wsSend } from "@/hooks/useWebSocket";
-import { Button } from "@/components/ui/button";
+import { describeJobSchedule } from "../lib/cron-text";
+import { wsSend } from "../hooks/useWebSocket";
+import { Button } from "./ui/button";
 
 const JOB_ID_FROM_RESULT = /- id:\s*(\S+)/;
 

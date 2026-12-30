@@ -10,11 +10,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import * as packsApi from "@/lib/packs-api";
-import type { FacadeMatter } from "@/lib/packs-api";
-import { Button } from "@/components/ui/button";
+import * as packsApi from "../../lib/packs-api";
+import type { FacadeMatter } from "../../lib/packs-api";
+import { Button } from "../ui/button";
 import { Badge } from "./Badge";
-import { Textarea } from "@/components/ui/textarea";
+import { Textarea } from "../ui/textarea";
 
 const statusKey = (s: FacadeMatter["status"]) =>
   s === "open" ? "open" : s === "responded" ? "responded" : "closed";

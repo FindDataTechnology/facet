@@ -12,12 +12,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Icon } from "@/components/ui/icon";
+import { Button } from "../ui/button";
+import { Label } from "../ui/label";
+import { Icon } from "../ui/icon";
 import type { LineConnection, LineName } from "@platform/core";
 import { disconnectLine, fetchLineConnection } from "@platform/core";
-import { startLineMint, takeLineMintError, type MintLine } from "@/lib/line-mint";
+import { startLineMint, takeLineMintError, type MintLine } from "../../lib/line-mint";
 
 interface LineOpsConnectPanelProps {
   compact?: boolean;

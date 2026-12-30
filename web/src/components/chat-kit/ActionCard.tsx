@@ -17,11 +17,11 @@ import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, CheckCircle, XCircle, Clock, Loader2 } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input";;
-import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
+import { cn } from "../../lib/utils";
+import { Checkbox } from "../ui/checkbox"
+import { Input } from "../ui/input";;
+import { Textarea } from "../ui/textarea";
+import { Button } from "../ui/button";
 
 export interface UserFilledArg {
   key: string;

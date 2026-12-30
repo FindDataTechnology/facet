@@ -34,41 +34,41 @@ import {
 } from "lucide-react";
 
 const GeneralSection = lazy(() =>
-  import("@/components/settings/GeneralSection").then((m) => ({ default: m.GeneralSection })),
+  import("./GeneralSection").then((m) => ({ default: m.GeneralSection })),
 );
 const DelegationSection = lazy(() =>
-  import("@/components/settings/DelegationSection").then((m) => ({ default: m.DelegationSection })),
+  import("./DelegationSection").then((m) => ({ default: m.DelegationSection })),
 );
 const MandateSection = lazy(() =>
-  import("@/components/settings/MandateSection").then((m) => ({ default: m.MandateSection })),
+  import("./MandateSection").then((m) => ({ default: m.MandateSection })),
 );
 const MandateIntakeSection = lazy(() =>
-  import("@/components/settings/MandateIntakeSection").then((m) => ({ default: m.MandateIntakeSection })),
+  import("./MandateIntakeSection").then((m) => ({ default: m.MandateIntakeSection })),
 );
 const AccountSection = lazy(() =>
-  import("@/components/settings/AccountSection").then((m) => ({ default: m.AccountSection })),
+  import("./AccountSection").then((m) => ({ default: m.AccountSection })),
 );
 const PairingSection = lazy(() =>
-  import("@/components/settings/PairingSection").then((m) => ({ default: m.PairingSection })),
+  import("./PairingSection").then((m) => ({ default: m.PairingSection })),
 );
 const StatusSection = lazy(() =>
-  import("@/components/settings/StatusSection").then((m) => ({ default: m.StatusSection })),
+  import("./StatusSection").then((m) => ({ default: m.StatusSection })),
 );
 const BrandingSection = lazy(() =>
-  import("@/components/settings/BrandingSection").then((m) => ({ default: m.BrandingSection })),
+  import("./BrandingSection").then((m) => ({ default: m.BrandingSection })),
 );
-const ModelsPage = lazy(() => import("@/pages/ModelsPage").then((m) => ({ default: m.ModelsPage })));
+const ModelsPage = lazy(() => import("../../pages/ModelsPage").then((m) => ({ default: m.ModelsPage })));
 const ConnectionsSection = lazy(() =>
-  import("@/components/settings/ConnectionsSection").then((m) => ({ default: m.ConnectionsSection })),
+  import("./ConnectionsSection").then((m) => ({ default: m.ConnectionsSection })),
 );
 const RolesSection = lazy(() =>
-  import("@/components/settings/RolesSection").then((m) => ({ default: m.RolesSection })),
+  import("./RolesSection").then((m) => ({ default: m.RolesSection })),
 );
 const LayoutSection = lazy(() =>
-  import("@/components/settings/LayoutSection").then((m) => ({ default: m.LayoutSection })),
+  import("./LayoutSection").then((m) => ({ default: m.LayoutSection })),
 );
 const StorageSection = lazy(() =>
-  import("@/components/settings/StorageSection").then((m) => ({ default: m.StorageSection })),
+  import("./StorageSection").then((m) => ({ default: m.StorageSection })),
 );
 
 export type SettingsGroup = "basics" | "capabilities" | "management";

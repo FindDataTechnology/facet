@@ -13,18 +13,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
-import { useExtensionsStore } from "@/hooks/useExtensionsStore";
-import { RegistryConnectPanel } from "@/components/extensions/RegistryConnectPanel";
-import { ConnectorConnectPanel } from "@/components/extensions/ConnectorConnectPanel";
-import { FacetMarketConnectPanel } from "@/components/extensions/FacetMarketConnectPanel";
-import { LineOpsConnectPanel } from "@/components/extensions/LineOpsConnectPanel";
-import { PaperTradingConnectPanel } from "@/components/extensions/PaperTradingConnectPanel";
-import { CiyuanAccountConnectPanel } from "@/components/extensions/CiyuanAccountConnectPanel";
+import { cn } from "../../lib/utils";
+import { useExtensionsStore } from "../../hooks/useExtensionsStore";
+import { RegistryConnectPanel } from "../extensions/RegistryConnectPanel";
+import { ConnectorConnectPanel } from "../extensions/ConnectorConnectPanel";
+import { FacetMarketConnectPanel } from "../extensions/FacetMarketConnectPanel";
+import { LineOpsConnectPanel } from "../extensions/LineOpsConnectPanel";
+import { PaperTradingConnectPanel } from "../extensions/PaperTradingConnectPanel";
+import { CiyuanAccountConnectPanel } from "../extensions/CiyuanAccountConnectPanel";
 import { SearchServiceCard } from "./SearchServiceCard";
 import { ConnectorBindingsView } from "./ConnectorBindingsView";
 import { CredentialDoors } from "./CredentialDoors";
-import { Input } from "@/components/ui/input";
+import { Input } from "../ui/input";
 
 const GLOSSARY_BRANDS = ["ciyuan", "facet", "connector", "wire", "lex"] as const;
 

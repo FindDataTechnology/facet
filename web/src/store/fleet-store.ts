@@ -8,9 +8,9 @@
 
 import { create } from "zustand";
 import type { ServerMessage } from "@platform/core";
-import { pruneResults, type TurnResultEntry } from "@/lib/fleet-recent-results";
+import { pruneResults, type TurnResultEntry } from "../lib/fleet-recent-results";
 
-export type { TurnResultEntry } from "@/lib/fleet-recent-results";
+export type { TurnResultEntry } from "../lib/fleet-recent-results";
 
 export interface LiveTurn {
   turnId: string;

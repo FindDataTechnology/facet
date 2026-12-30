@@ -5,9 +5,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Compass, Copy, Download, ExternalLink, Loader2 } from "lucide-react";
-import { packLabels, domainTrialPrompt, type DomainPayload } from "@/lib/domainsRender";
-import { installPack, listInstalledPacks, listPacks, subscribePack } from "@/lib/packs-api";
-import { Button } from "@/components/ui/button";
+import { packLabels, domainTrialPrompt, type DomainPayload } from "../lib/domainsRender";
+import { installPack, listInstalledPacks, listPacks, subscribePack } from "../lib/packs-api";
+import { Button } from "./ui/button";
 
 const SANDBOX = "https://demo.finddatatech.cloud";
 

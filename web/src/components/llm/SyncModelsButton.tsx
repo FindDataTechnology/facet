@@ -7,8 +7,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { showToast } from "@/components/ui/toast";
+import { Button } from "../ui/button";
+import { showToast } from "../ui/toast";
 import { syncProvider } from "@platform/core";
 
 interface Props {

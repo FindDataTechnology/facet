@@ -4,7 +4,7 @@
 // runner read — no hand-typed second table here (D1/D3). Facet ids are derived
 // at module load; the pickers below bound their options to these ids.
 
-import HARNESS_CATALOG from "../../../lib/harness-catalog.json" with { type: "json" };
+import HARNESS_CATALOG from "@platform/lib/harness-catalog.json" with { type: "json" };
 
 type CatalogHarness = {
   id: string;

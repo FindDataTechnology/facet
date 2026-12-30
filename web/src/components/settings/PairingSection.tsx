@@ -18,9 +18,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Server } from "lucide-react";
-import { Tabs } from "@/components/ui/tabs";
-import { WeChatAppSection } from "@/components/settings/WeChatAppSection";
-import { DevicesSection } from "@/components/settings/DevicesSection";
+import { Tabs } from "../ui/tabs";
+import { WeChatAppSection } from "./WeChatAppSection";
+import { DevicesSection } from "./DevicesSection";
 
 export type PairingTab = "wechat" | "app" | "machine";
 

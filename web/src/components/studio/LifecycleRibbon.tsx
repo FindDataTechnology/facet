@@ -6,10 +6,10 @@
 // enablement comes from the projection, the server re-checks every gate.
 import { useTranslation } from "react-i18next";
 import { Check, TriangleAlert } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Tooltip } from "@/components/ui/tooltip";
-import type { RibbonAction, RibbonView } from "@/lib/workspace-lifecycle";
-import { cn } from "@/lib/utils";
+import { Button } from "../ui/button";
+import { Tooltip } from "../ui/tooltip";
+import type { RibbonAction, RibbonView } from "../../lib/workspace-lifecycle";
+import { cn } from "../../lib/utils";
 
 export function LifecycleRibbon({
   view,

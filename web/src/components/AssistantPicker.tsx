@@ -32,12 +32,12 @@ import { useChatStore } from "@platform/core";
 import type { ClientMessage } from "@platform/core";
 import type { PresetInfo } from "@platform/core";
 import type { AgentInfo } from "@platform/core";
-import { useAppConfig } from "@/hooks/useAppConfig";
-import { OverlayPanel } from "@/components/OverlayPanel";
-import { AgentSpecSheet } from "@/components/packs/AgentSpecSheet";
-import { cn } from "@/lib/utils";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
+import { useAppConfig } from "../hooks/useAppConfig";
+import { OverlayPanel } from "./OverlayPanel";
+import { AgentSpecSheet } from "./packs/AgentSpecSheet";
+import { cn } from "../lib/utils";
+import { Input } from "./ui/input";
+import { Button } from "./ui/button";
 
 const SHIPPED_PRESET_IDS = new Set(["standard", "code", "minimal", "cordis"]);
 

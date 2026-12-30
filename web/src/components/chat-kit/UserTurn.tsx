@@ -9,7 +9,7 @@ import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import { ListChecks, Pencil } from "lucide-react";
 import { MessageBubble } from "./MessageBubble";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 function UserTurnBase({ text, onEdit, taskSummary }: { text: string; onEdit?: () => void; taskSummary?: boolean }) {
   const { t } = useTranslation();

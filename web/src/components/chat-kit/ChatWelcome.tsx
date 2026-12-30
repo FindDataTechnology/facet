@@ -18,17 +18,17 @@ import { useTranslation } from "react-i18next";
 import { Database, Sparkles, Search, PenLine, Wand2, type LucideIcon } from "lucide-react";
 import { useChatStore } from "@platform/core";
 import { Welcome, WelcomeRecents, WelcomeSuggestions, type WelcomeSuggestion } from "./Welcome";
-import { AssistantPicker } from "@/components/AssistantPicker";
-import { IntentOnboarding } from "@/components/IntentOnboarding";
-import { FirstResultGuidance } from "@/components/FirstResultGuidance";
-import { DomainGuide } from "@/components/DomainGuide";
-import { TeamBuildingDoor } from "@/components/TeamBuildingDoor";
-import { FirstRunCard } from "@/components/FirstRunCard";
-import { LocalFileButton } from "@/components/preview/LocalFileButton";
-import { useOnboardingStage } from "@/hooks/useOnboardingStage";
-import { promptsFor } from "@/lib/packGuides";
+import { AssistantPicker } from "../AssistantPicker";
+import { IntentOnboarding } from "../IntentOnboarding";
+import { FirstResultGuidance } from "../FirstResultGuidance";
+import { DomainGuide } from "../DomainGuide";
+import { TeamBuildingDoor } from "../TeamBuildingDoor";
+import { FirstRunCard } from "../FirstRunCard";
+import { LocalFileButton } from "../preview/LocalFileButton";
+import { useOnboardingStage } from "../../hooks/useOnboardingStage";
+import { promptsFor } from "../../lib/packGuides";
 import type { ClientMessage } from "@platform/core";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 // Default set — stable identity: key → i18n key pair + icon. The prompt text
 // lives in the locale bundles so zh-CN lands first and the other four locales

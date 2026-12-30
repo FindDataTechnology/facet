@@ -7,7 +7,7 @@
 // them, everything the document vocabulary has no bucket for is dropped
 // loudly-softly (absent, not renamed) — a seed must validate clean.
 
-import type { BlueprintContent } from "@/lib/blueprint-api";
+import type { BlueprintContent } from "./blueprint-api";
 
 export interface StarterSummary {
   id: string;

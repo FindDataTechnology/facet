@@ -16,8 +16,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MiniSpan } from "@/components/fleet/MiniSpan";
-import { BotPlatformIcon } from "@/components/bots/BotPlatformIcons";
+import { MiniSpan } from "./MiniSpan";
+import { BotPlatformIcon } from "../bots/BotPlatformIcons";
 import {
   Background,
   BaseEdge,
@@ -34,18 +34,17 @@ import {
   type Node,
   type NodeChange,
   type NodeProps,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
+} from "@finddatatechnology/facet-components/adapters/graph/primitives";
 import {
   KIND_COLORS,
   NODE_COLORS,
   computeGraph,
   type GraphEdge,
   type GraphMember,
-} from "@/lib/fleet-layout";
-import type { LiveTurn, TurnResultEntry } from "@/store/fleet-store";
-import { STATUS_TOKENS, cssVar, type StatusKind } from "@/lib/statusTokens";
-import { Button } from "@/components/ui/button";
+} from "../../lib/fleet-layout";
+import type { LiveTurn, TurnResultEntry } from "../../store/fleet-store";
+import { STATUS_TOKENS, cssVar, type StatusKind } from "../../lib/statusTokens";
+import { Button } from "../ui/button";
 
 // ── input shapes (MemberView projections; kept local so the page owns less) ──
 
@@ -460,7 +459,6 @@ export function FleetCanvas({
     [members, allEdges],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the signature IS the memo key by design — live turns and traffic flip data in place, a member/edge change (and only that) re-lays-out the board (spec: 实时更新不重排)
   const laid = useMemo(() => {
     const graphMembers: GraphMember[] = members.map((m) => ({ id: m.id, title: m.title, targetKind: m.kind }));
     return computeGraph(graphMembers, allEdges);

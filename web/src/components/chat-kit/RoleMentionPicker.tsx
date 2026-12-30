@@ -8,9 +8,9 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatStore } from "@platform/core";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 import type { MentionCandidate, MentionRef } from "@platform/core";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 export interface RoleMentionPickerProps {
   // The current composer text (raw). The picker derives the filter from the

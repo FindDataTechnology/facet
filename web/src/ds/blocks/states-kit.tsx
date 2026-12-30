@@ -1,8 +1,8 @@
 import * as React from "react"
-import { Button } from "@ds/atoms/button"
+import { Button } from "../atoms/button"
 import { CircleAlert, CloudOff } from "./icons"
 import { useMemo } from "react";
-import { cn } from "@ds/atoms/cn"
+import { cn } from "../atoms/cn"
 
 // StatesKit — the four states every fetched surface owes its user
 // (web-design-system; batch ③ wires it page by page). The visual review's P1:

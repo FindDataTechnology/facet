@@ -16,12 +16,12 @@
 // and to anchor each server finding back to its row.
 
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 
-import { TRIAL_ASSERTION_KINDS, JUDGE_ASSERTION_CAP as JUDGE_CAP, type AssertionKind, type AcceptanceRow } from "@/lib/assertion-kinds";
-import { Select } from "@/components/ui/select";
+import { TRIAL_ASSERTION_KINDS, JUDGE_ASSERTION_CAP as JUDGE_CAP, type AssertionKind, type AcceptanceRow } from "../../lib/assertion-kinds";
+import { Select } from "../ui/select";
 
 export { TRIAL_ASSERTION_KINDS };
 export type { AssertionKind, AcceptanceRow };
@@ -57,7 +57,6 @@ export function AcceptanceEditor({
         const rowErrors = errorsFor(i);
         return (
           <div
-            /* biome-ignore lint/suspicious/noArrayIndexKey: positional rows of an editable list — `id` is a user-editable field, so keying on it alone would remount the row (and drop focus) on every keystroke; position is the row's identity here, exactly as in PostDrawer */
             key={`${row.id}-${i}`}
             className={`rounded-md border p-2 ${rowErrors.length ? "border-destructive/50" : "border-border"}`}
             data-testid={`ws-acceptance-row-${i}`}
@@ -122,7 +121,6 @@ export function AcceptanceEditor({
             ) : null}
 
             {rowErrors.map((e, k) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: flat error rows for one acceptance row, never reordered
               <p key={k} className="mt-1 text-[11px] text-destructive" data-testid={`ws-acceptance-error-${i}`}>
                 {e.error}
               </p>

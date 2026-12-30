@@ -1,7 +1,7 @@
 import { LogIn, LogOut, ShieldCheck, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useAuthStore, withReturnTo } from "@/hooks/useAuth";
-import { cn } from "@/lib/utils";
+import { useAuthStore, withReturnTo } from "../../hooks/useAuth";
+import { cn } from "../../lib/utils";
 
 export function AccountSection() {
   const { t } = useTranslation();

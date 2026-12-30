@@ -15,7 +15,7 @@
 // Drag/drop is shared here so both hosts agree on the gesture; omit
 // `onDropFiles` to disable it.
 import { useState } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 
 export interface ComposerShellProps {
   above?: React.ReactNode;

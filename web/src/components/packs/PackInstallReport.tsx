@@ -10,8 +10,8 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Button } from "@/components/ui/button";
-import type { PackConnectorBindingReport, PackConnectorReport, PackReport } from "@/lib/packs-api";
+import { Button } from "../ui/button";
+import type { PackConnectorBindingReport, PackConnectorReport, PackReport } from "../../lib/packs-api";
 
 function statusLabel(t: (k: string) => string, status: string) {
   const key = `packs.report.status.${status}`;

@@ -32,7 +32,7 @@
 // SlashCommandPicker the typed `/` path uses.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ConfirmDialog } from "../ui/confirm-dialog";
 import {
   ChevronDown,
   Folder,
@@ -55,11 +55,11 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input";;
-import { cn } from "@/lib/utils";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Button } from "@/components/ui/button";
+} from "../ui/dialog"
+import { Input } from "../ui/input";;
+import { cn } from "../../lib/utils";
+import { Checkbox } from "../ui/checkbox";
+import { Button } from "../ui/button";
 
 export interface ControlStripModel {
   id: string;

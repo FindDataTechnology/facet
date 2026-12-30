@@ -11,10 +11,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Loader2, Sparkles } from "lucide-react";
-import { cn } from "@/lib/utils";
-import type { OnboardingProfile, OnboardingStage } from "@/hooks/useOnboardingStage";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
+import { cn } from "../lib/utils";
+import type { OnboardingProfile, OnboardingStage } from "../hooks/useOnboardingStage";
+import { Input } from "./ui/input";
+import { Button } from "./ui/button";
 
 interface PlanPack {
   // The deployment's id when the reference resolved; null when it did not

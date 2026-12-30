@@ -19,15 +19,15 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ShieldCheck } from "lucide-react";
 import { DataTable, type DataTableColumn } from "@finddatatechnology/facet-components";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 import {
   assignmentPayload,
   secondaryChoices,
   toggleSecondary,
   type AssignmentLike,
 } from "./roles-view";
-import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import { Button } from "../ui/button";
+import { Select } from "../ui/select";
 
 interface RoleInfo {
   slug: string;

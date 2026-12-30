@@ -8,13 +8,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import * as api from "@/lib/packs-api";
-import type { DeployBindingReport, PackDeployment, PackDetail } from "@/lib/packs-api";
-import { Button } from "@/components/ui/button";
+import * as api from "../../lib/packs-api";
+import type { DeployBindingReport, PackDeployment, PackDetail } from "../../lib/packs-api";
+import { Button } from "../ui/button";
 import { RhythmEditor, rhythmEntryValid, type RhythmEntry } from "./RhythmEditor";
-import { executeHarnessesFor } from "@/lib/harness-catalog";
-import { Select } from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
+import { executeHarnessesFor } from "../../lib/harness-catalog";
+import { Select } from "../ui/select";
+import { Input } from "../ui/input";
 
 // The 万星 console deep link (agent-service-config): the deployment's slug and
 // the console origin. The slug rule mirrors the serving side's slugFor

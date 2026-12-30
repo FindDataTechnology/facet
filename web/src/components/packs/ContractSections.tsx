@@ -12,7 +12,7 @@
 // 复用同一组键，不新造一套（见该 change 的 tasks 4.2）。
 
 import { useTranslation } from "react-i18next";
-import type { PackManifest, SpecTeam } from "@/lib/packs-api";
+import type { PackManifest, SpecTeam } from "../../lib/packs-api";
 
 /** 一条验收断言。`rubric` 永远不在这里——`deriveAcceptance()` 只投 kind/target/expect。 */
 export function AcceptanceSection({ acceptance, testId, anchor }: {
@@ -62,7 +62,6 @@ export function MonitoringSection({ monitoring, testId, anchor }: {
           <p className="text-xs font-medium text-muted-foreground">{t("packs.specSheet.monitoringCriteria")}</p>
           <ul className="mb-2 mt-0.5 space-y-0.5">
             {criteria.map((c, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: 判据是自由文本，可能完全重复；索引是这一行唯一稳定的身份。
               <li key={`${i}-${c.slice(0, 12)}`} className="text-xs leading-5 text-foreground">· {c}</li>
             ))}
           </ul>

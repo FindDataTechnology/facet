@@ -25,10 +25,10 @@ import {
   toggleUnlocked,
   type DelegationPolicy as Policy,
 } from "./delegation-view";
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input";;
-import { Checkbox } from "@/components/ui/checkbox";
-import { Select } from "@/components/ui/select";
+import { Button } from "../ui/button"
+import { Input } from "../ui/input";;
+import { Checkbox } from "../ui/checkbox";
+import { Select } from "../ui/select";
 
 export function DelegationSection() {
   const { t } = useTranslation();

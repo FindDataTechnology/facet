@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 type Mapping = { source: string; domain: string; enabled: boolean };
 type Stats = { samples: number; agrees: number; rate: number | null };

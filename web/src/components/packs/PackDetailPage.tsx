@@ -15,28 +15,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import * as api from "@/lib/packs-api";
+import * as api from "../../lib/packs-api";
 import { sectionsFor } from "./pack-sections";
-import type { PackDetail, PackFacets, PackManifest, PackReport } from "@/lib/packs-api";
-import { firstSentence } from "@/lib/packIdentity";
+import type { PackDetail, PackFacets, PackManifest, PackReport } from "../../lib/packs-api";
+import { firstSentence } from "../../lib/packIdentity";
 import { DeedsSection } from "./DeedsSection";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/packs/Badge";
-import { AgentSpecSheet, type SpecPillars, type SpecTeam } from "@/components/packs/AgentSpecSheet";
-import { installTargetsFor } from "@/lib/harness-catalog";
-import { useCollapsibleRail } from "@/hooks/useCollapsibleRail";
+import { Button } from "../ui/button";
+import { Badge } from "./Badge";
+import { AgentSpecSheet, type SpecPillars, type SpecTeam } from "./AgentSpecSheet";
+import { installTargetsFor } from "../../lib/harness-catalog";
+import { useCollapsibleRail } from "../../hooks/useCollapsibleRail";
 import { PackVersionSection } from "./PackVersionSection";
 import { CapabilitySection } from "./CapabilitySection";
-import type { PackCapability, PackDeeds } from "@/lib/packs-api";
+import type { PackCapability, PackDeeds } from "../../lib/packs-api";
 import { PackDeployPanel } from "./PackDeployPanel";
 import { PackInstallReport } from "./PackInstallReport";
 import { FacadeMattersPanel } from "./FacadeMattersPanel";
 import { FleetTemplateWizard } from "./FleetTemplateWizard";
-import { promptsFor, type PackGuide } from "@/lib/packGuides";
-import { buildTrialHandoff, recordTrial, readTrial } from "@/lib/trialHandoff";
-import { publishPackInspection } from "@/lib/copilot-pack-context";
-import { useExtensionsStore } from "@/hooks/useExtensionsStore";
-import { fetchConsoleHandle, type ConsoleHandle } from "@/lib/fleet-owner-api";
+import { promptsFor, type PackGuide } from "../../lib/packGuides";
+import { buildTrialHandoff, recordTrial, readTrial } from "../../lib/trialHandoff";
+import { publishPackInspection } from "../../lib/copilot-pack-context";
+import { useExtensionsStore } from "../../hooks/useExtensionsStore";
+import { fetchConsoleHandle, type ConsoleHandle } from "../../lib/fleet-owner-api";
 import { PackDashboard } from "./PackDashboard";
 
 export { sectionsFor } from "./pack-sections";
@@ -285,7 +285,6 @@ export function PackDetailPage({
   }, [packId, installSurface]);
 
   const packIdRef = useRef(packId);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `language` is the TRIGGER, not an input — getPack appends the locale itself
   useEffect(() => {
     if (!packId) {
       setState("missing");
@@ -326,7 +325,6 @@ export function PackDetailPage({
   // that publisher, so the market tab's context bar silently lost the pack.
   // Publish while this page is mounted, clear on leave (or when the pack
   // changes) — the bus is one-way by contract.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps 即意图——只随三个字段变化重发；pack 每次响应都是新对象，按身份重发会无故刷屏
   useEffect(() => {
     if (!pack) return;
     publishPackInspection({ id: pack.id, name: pack.name, version: pack.version });

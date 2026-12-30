@@ -6,13 +6,13 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LayoutTemplate, Plus, Search } from "lucide-react";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { StatusPill } from "@/components/ui/status-pill";
-import type { StatusKind } from "@/lib/statusTokens";
-import type { BlueprintSummary } from "@/lib/blueprint-api";
-import { fetchStarterSeed, listOfficialStarters, type StarterSummary } from "@/lib/starter-seed";
-import { cn } from "@/lib/utils";
+import { Input } from "../ui/input";
+import { Button } from "../ui/button";
+import { StatusPill } from "../ui/status-pill";
+import type { StatusKind } from "../../lib/statusTokens";
+import type { BlueprintSummary } from "../../lib/blueprint-api";
+import { fetchStarterSeed, listOfficialStarters, type StarterSummary } from "../../lib/starter-seed";
+import { cn } from "../../lib/utils";
 
 // The three blueprint statuses mapped onto the design system's semantic
 // tokens: a draft is neutral, an approval waits on its cast, a cast document

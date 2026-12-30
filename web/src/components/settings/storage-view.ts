@@ -9,7 +9,7 @@
 // Nothing in this file imports React or the kit: the section maps these shapes
 // onto KPIRow / DashboardGrid props at the call site.
 
-import type { BackupState } from "@/lib/custodyState";
+import type { BackupState } from "../../lib/custodyState";
 
 /* ── usage readout ─────────────────────────────────────────────────────── */
 

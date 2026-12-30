@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { readRailCollapsed, writeRailCollapsed } from "@/lib/rail-storage";
+import { readRailCollapsed, writeRailCollapsed } from "../lib/rail-storage";
 
 // A rail that can be closed (openspec: shell-space-ownership, D2).
 //

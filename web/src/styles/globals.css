@@ -9,6 +9,7 @@
 /* 原子件/范式件唯一实现在 web/src/ds（仓内 vendored），不声明这两条 Tailwind 提取不到它的类：构建照样成功，样式静默丢失 */
 @source "../ds/atoms";
 @source "../ds/blocks";
+@source "..";
 
 /*
  * Tailwind v4 theme tokens.
@@ -42,6 +43,8 @@
 }
 
 @theme {
+  /* 识律家族印记红（SiteMark seal）— 与 facet-tokens 的语义色分开，保持品牌一致的印章红。 */
+  --color-seal: #A6402F;
   /* Neutral scale. Dark: near-black → off-white. Light: near-white → near-black,
    * with card ABOVE background in both (the sidebar sits on card, and a raised
    * surface reads raised in either theme). */

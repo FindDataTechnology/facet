@@ -9,14 +9,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ChatHeader as KitChatHeader } from "@finddatatechnology/chat-kit";
+import { ChatHeader as KitChatHeader } from "@finddatatechnology/facet-components/chat/primitives";
 import { useChatStore } from "@platform/core";
 import type { ClientMessage } from "@platform/core";
-import { ChatSessionMenu } from "@/components/ChatSessionMenu";
-import { LocalFileButton } from "@/components/preview/LocalFileButton";
-import { AssistantPicker, presetDisplayName } from "@/components/AssistantPicker";
+import { ChatSessionMenu } from "../ChatSessionMenu";
+import { LocalFileButton } from "../preview/LocalFileButton";
+import { AssistantPicker, presetDisplayName } from "../AssistantPicker";
 import { toChatHeaderProps } from "./chat-header-adapter";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 interface Props {
   send: (m: ClientMessage) => void;

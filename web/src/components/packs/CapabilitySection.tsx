@@ -13,7 +13,7 @@
 //   · 空表不渲染。一个没有任何能力的 pack 不该出现一个空章节。
 
 import { useTranslation } from "react-i18next";
-import type { PackCapability, PackUnresolvedRef } from "@/lib/packs-api";
+import type { PackCapability, PackUnresolvedRef } from "../../lib/packs-api";
 
 /** 能力大类的中文/本地化名。未知 kind 原样显示，不猜。 */
 const KIND_LABEL_KEY: Record<string, string> = {

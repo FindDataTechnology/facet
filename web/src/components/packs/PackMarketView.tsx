@@ -5,19 +5,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import * as api from "@/lib/packs-api";
-import { packRelation, installedVersionMap } from "@/lib/packRelation";
-import type { PackSummary } from "@/lib/packs-api";
-import { Input } from "@/components/ui/input";
-import { EmptyState, ErrorState } from "@/components/ui/states-kit";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/packs/Badge";
+import * as api from "../../lib/packs-api";
+import { packRelation, installedVersionMap } from "../../lib/packRelation";
+import type { PackSummary } from "../../lib/packs-api";
+import { Input } from "../ui/input";
+import { EmptyState, ErrorState } from "../ui/states-kit";
+import { Button } from "../ui/button";
+import { Badge } from "./Badge";
 import { PackCard } from "./PackCard";
-import { STARTER_TEAMS } from "@/lib/packGuides";
-import { AgentSpecSheet } from "@/components/packs/AgentSpecSheet";
-import { useCollapsibleRail } from "@/hooks/useCollapsibleRail";
-import { EMPTY_MARKET_FILTERS, filterVisiblePacks } from "@/components/packs/market-filter";
-import { Select } from "@/components/ui/select";
+import { STARTER_TEAMS } from "../../lib/packGuides";
+import { AgentSpecSheet } from "./AgentSpecSheet";
+import { useCollapsibleRail } from "../../hooks/useCollapsibleRail";
+import { EMPTY_MARKET_FILTERS, filterVisiblePacks } from "./market-filter";
+import { Select } from "../ui/select";
 
 // Agent-count buckets (agent-cluster-platform marketplace views): the spec's
 // "cluster size" filter, expressed over the count every pack carries — a
@@ -272,7 +272,6 @@ export function PackMarketView({
   // state. Fired once per id; the list may still be loading, and the id is all
   // the target address needs.
   const seededRef = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fires once per id (`seededRef` guard); openDetail is re-created each render and must not re-trigger it.
   useEffect(() => {
     if (seededRef.current) return;
     if (typeof initialDetailId !== "string" || !initialDetailId) return;
@@ -433,7 +432,6 @@ export function PackMarketView({
     }
   }, [loadingMore, search, category, domain, page]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only bootstrap — refresh's identity changes with the filters; following it would double every filter change into two requests.
   useEffect(() => {
     // 首屏取数带上地址里的筛选（polish-facet-read-surfaces 真机复验抓到的）：
     // 这里原本写死 refresh("")，于是 ?q= 会被忽略 —— 输入框能从地址回填，列表
@@ -467,7 +465,6 @@ export function PackMarketView({
   // the labels follow the request; the SET and its order never move.
   // `language` is the TRIGGER, not an input — getPackFacets stamps the current
   // i18n.language itself.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `language` is the trigger; the request stamps i18n.language itself.
   useEffect(() => {
     let live = true;
     api

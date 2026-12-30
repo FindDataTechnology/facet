@@ -6,12 +6,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import { listTraceTurns, getTraceTurn, type TraceTurnSummary, type TraceEvent } from "@platform/core";
-import { PageShell } from "@/components/ui/page-shell";
-import { SkeletonList, EmptyState, ErrorState } from "@/components/ui/states-kit";
-import { reasonOf, reasonLine } from "@/lib/trace-reason";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Table } from "@/components/ui/table";
+import { PageShell } from "../components/ui/page-shell";
+import { SkeletonList, EmptyState, ErrorState } from "../components/ui/states-kit";
+import { reasonOf, reasonLine } from "../lib/trace-reason";
+import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import { Table } from "../components/ui/table";
 
 function fmtTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });

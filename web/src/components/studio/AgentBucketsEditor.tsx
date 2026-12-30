@@ -7,12 +7,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import type { PackManifestAgent, PackManifestMcp, PackManifestSkill } from "@/lib/packs-api";
-import { cn } from "@/lib/utils";
-import { Select } from "@/components/ui/select";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import type { PackManifestAgent, PackManifestMcp, PackManifestSkill } from "../../lib/packs-api";
+import { cn } from "../../lib/utils";
+import { Select } from "../ui/select";
 
 export interface BucketsValue {
   agents: PackManifestAgent[];

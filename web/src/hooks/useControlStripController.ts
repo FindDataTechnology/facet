@@ -3,9 +3,9 @@
 // useChatStore (plus the optional-SSO flag) onto it. Other hosts bind their own.
 import { useEffect, useState } from "react";
 import { savePersonalModel, useChatStore } from "@platform/core";
-import { useAuthStore } from "@/hooks/useAuth";
-import { useProjectsStore } from "@/hooks/useProjectsStore";
-import type { ControlStripController } from "@/components/chat-kit/ControlStrip";
+import { useAuthStore } from "./useAuth";
+import { useProjectsStore } from "./useProjectsStore";
+import type { ControlStripController } from "../components/chat-kit/ControlStrip";
 
 interface MachineOption {
   deviceId: string;

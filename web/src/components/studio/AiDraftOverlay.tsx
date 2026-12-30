@@ -8,9 +8,9 @@
 // adopts through one gate.
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 import { AdoptPanel, draftFields, type DraftField } from "./AdoptPanel";
-import { Textarea } from "@/components/ui/textarea";
+import { Textarea } from "../ui/textarea";
 
 export type { DraftField };
 

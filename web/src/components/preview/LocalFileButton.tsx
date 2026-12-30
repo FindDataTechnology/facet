@@ -8,9 +8,9 @@
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Eye } from "lucide-react";
-import { usePreviewStore } from "@/hooks/usePreviewStore";
-import { Button } from "@/components/ui/button";
-import { FileInput } from "@/components/ui/file-input";
+import { usePreviewStore } from "../../hooks/usePreviewStore";
+import { Button } from "../ui/button";
+import { FileInput } from "../ui/file-input";
 
 export function LocalFileButton({ className }: { className?: string }) {
   const { t } = useTranslation();

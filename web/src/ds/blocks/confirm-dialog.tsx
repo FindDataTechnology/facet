@@ -14,8 +14,8 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "@ds/atoms/dialog"
-import { Button } from "@ds/atoms/button"
+} from "../atoms/dialog"
+import { Button } from "../atoms/button"
 
 export interface ConfirmDialogProps {
   open: boolean

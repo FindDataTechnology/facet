@@ -2,8 +2,8 @@
 // Mirrors the official website's solution-catalog architecture so every surface
 // explains a solution in the same order: entry → agents/packs → abilities →
 // capability domains → data/runtime foundation, with governance across layers.
-import { abilityRows, capabilityUsesRows, packLabels, type Domain, type DomainCapability } from "@/lib/domainsRender";
-import { localizeAbilityLabel } from "@/lib/localizedContent";
+import { abilityRows, capabilityUsesRows, packLabels, type Domain, type DomainCapability } from "../../lib/domainsRender";
+import { localizeAbilityLabel } from "../../lib/localizedContent";
 
 const FACE_LABELS: Record<string, { zh: string; en: string }> = {
   site: { zh: "产品站", en: "Product site" },

@@ -1,6 +1,6 @@
 import { ChevronRight, Loader2, Sparkles, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 import {
   groupHasError,
   groupHasPendingAction,
@@ -14,7 +14,7 @@ import {
 } from "@platform/core";
 import type { ReactNode } from "react";
 import { memo, useId } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 interface Props {
   turn: AssistantTurnWithSendAt;

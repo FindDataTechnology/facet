@@ -11,9 +11,9 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Tabs } from "@/components/ui/tabs";
-import { DashboardPage } from "@/pages/DashboardPage";
-import { TracePage } from "@/pages/TracePage";
+import { Tabs } from "../ui/tabs";
+import { DashboardPage } from "../../pages/DashboardPage";
+import { TracePage } from "../../pages/TracePage";
 
 export type StatusTab = "health" | "trace";
 

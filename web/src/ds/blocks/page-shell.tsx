@@ -13,7 +13,7 @@
 // （shell-space-ownership）。宿主在 App 根上标 `data-nav`，header 只在真有人占着那儿时才留白——
 // 之前确实发生过"标题第一个字被一个看不见的按钮盖住"。没有 data-nav 的宿主自动退回 md:pl-6。
 import * as React from "react"
-import { cn } from "@ds/atoms/cn"
+import { cn } from "../atoms/cn"
 
 export interface PageShellProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "title"> {
   title: React.ReactNode

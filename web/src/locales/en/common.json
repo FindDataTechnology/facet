@@ -60,7 +60,8 @@
     "labelValue": "{{label}}: {{value}}",
     "withCount": "{{label}} ({{count}})",
     "withDetail": "{{label}} ({{detail}})",
-    "parens": "({{text}})"
+    "parens": "({{text}})",
+    "objectFocusMissing": "This object no longer exists"
   },
   "nav": {
     "inbox": "Inbox",
@@ -105,7 +106,19 @@
     "projects": "Projects",
     "comm": "Communication Center",
     "primaryMobile": "Primary navigation",
-    "more": "More"
+    "more": "More",
+    "workbench": "Workbench",
+    "office": "Office Docs",
+    "abilities": "Abilities",
+    "domains": "Domains",
+    "product-blueprints": "Product Blueprints",
+    "zone": {
+      "workbench": "Workbench",
+      "chat": "Chat",
+      "assets": "Assets",
+      "capabilities": "Capabilities",
+      "run": "Run & Collaborate"
+    }
   },
   "trace": {
     "title": "Trace",
@@ -2335,7 +2348,8 @@
       "mypacks": "My charts",
       "rbac": "Permissions",
       "comm": "Comm Center",
-      "infra": "Infrastructure"
+      "infra": "Infrastructure",
+      "home": "Workspace"
     },
     "account": {
       "menuLabel": "Account",
@@ -8274,6 +8288,9 @@
       "facesLabel": "Entry points",
       "uses": "Capabilities used ({{count}})",
       "readSolution": "View solution"
+    },
+    "recruitment": {
+      "browse": "Recruitment applications"
     }
   },
   "recruitmentProvenance": {
@@ -8711,5 +8728,125 @@
     "runtimeUpToDate": "Up to date",
     "runtimePending": "Update {{sha}} pending",
     "runtimeDiskWarn": "Low disk"
+  },
+  "facetNav": {
+    "abilities": "Abilities",
+    "abilitiesCatalog": "Catalog",
+    "abilitiesBoard": "Portfolio",
+    "resources": "Resources",
+    "dashboards": "Dashboards",
+    "console": "Console",
+    "consoleHint": "Studio, teams, infrastructure, access, comms and settings",
+    "groupHint": "More entries in this group"
+  },
+  "facetHome": {
+    "title": "Workspace",
+    "greeting": "Welcome back, {{email}}",
+    "subtitle": "Your dashboards, abilities and data start here. Assembly lives under Resources; operation and governance under Console.",
+    "actions": {
+      "dashboards": "Open dashboards",
+      "abilities": "Browse abilities",
+      "packs": "Agent market"
+    },
+    "stats": {
+      "label": "At a glance",
+      "boards": "Dashboards",
+      "specs": "Workbench templates",
+      "abilities": "Abilities",
+      "domains": "Domains"
+    },
+    "boards": {
+      "title": "Dashboards",
+      "hint": "Platform and layer boards, listed one by one; pack-supplied boards are grouped under Installed packs below",
+      "open": "Open dashboard workbench",
+      "emptyTitle": "No dashboard to open yet",
+      "emptyHint": "Boards come from platform declarations or installed packs; with neither, this stays empty.",
+      "more": "Showing {{shown}} of {{total}}"
+    },
+    "specs": {
+      "title": "Workbench templates",
+      "hint": "workbench-spec/1 boards — one spec, rendered the same way on both hosts",
+      "meta": "{{groups}} groups",
+      "emptyTitle": "No workbench template",
+      "emptyHint": "The spec directory is empty or unreadable; this block lists only specs that exist."
+    },
+    "abilities": {
+      "title": "Ability map",
+      "hint": "Abilities by domain; each domain carries its own abilities and dashboard bindings",
+      "open": "Open ability catalog",
+      "count": "{{count}} abilities",
+      "emptyTitle": "Ability catalog unreadable",
+      "emptyHint": "The catalog comes from /api/ability-catalog; when it fails this block does not invent numbers."
+    },
+    "packs": {
+      "title": "Installed packs",
+      "hint": "Packs installed here and the surfaces they bring",
+      "open": "Manage installed",
+      "views": "{{count}} views",
+      "emptyTitle": "No packs installed",
+      "emptyHint": "Install one from the market and its dashboards appear above."
+    },
+    "partial": "Some read faces failed: {{faces}} (these blocks show defaults, not empty data)",
+    "faces": {
+      "dashboards": "dashboard catalog",
+      "mypacks": "installed packs",
+      "specs": "workbench templates",
+      "catalog": "ability catalog"
+    },
+    "error": {
+      "load": "The workspace home could not read any data face ({{reason}})"
+    },
+    "sourcePack": "PACK"
+  },
+  "workbench": {
+    "title": "Workbench",
+    "subtitle": "What needs you, what is running, and what is stuck — on one page.",
+    "refresh": "Refresh",
+    "retry": "Retry",
+    "loading": "Loading…",
+    "notLoaded": "Not loaded",
+    "asOf": "As of {{time}} · each source refreshes independently",
+    "viewAll": "View all",
+    "waiting": {
+      "title": "Waiting for you",
+      "high": "High",
+      "empty": "Nothing is waiting for you",
+      "emptyHint": "New inbox items, approvals and sign-offs will appear here.",
+      "open": "Open inbox",
+      "actionFailed": "Action failed, please try again",
+      "laneErrors": "{{n}} inbox source(s) failed to load; results may be incomplete"
+    },
+    "active": {
+      "title": "In progress",
+      "flows": "Flow cards",
+      "fleets": "Agent teams",
+      "inbox": "In-flight inbox",
+      "cron": "Automations",
+      "count": "{{n}}"
+    },
+    "blocked": {
+      "title": "Stuck or failing",
+      "inboxLanes": "Failed inbox sources",
+      "machines": "Offline or silent machines",
+      "flows": "Blocked / failed flow cards",
+      "cron": "Failed automations",
+      "none": "None",
+      "sourceError": "Read failed"
+    },
+    "workspace": {
+      "title": "My workspace",
+      "projects": "Projects",
+      "machines": "Machines",
+      "resources": "Recent outputs",
+      "sessions": "Recent chats",
+      "noProjects": "No projects yet",
+      "noResources": "No outputs yet",
+      "noSessions": "No chats yet",
+      "untitledSession": "Untitled chat",
+      "projectSessions": "{{n}} chats",
+      "projectPending": "{{n}} pending",
+      "machinesSummary": "{{online}} / {{total}} online",
+      "moreResources": "{{n}} outputs total"
+    }
   }
 }

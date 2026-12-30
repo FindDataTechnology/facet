@@ -20,21 +20,21 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { getChatSession } from "@platform/core";
-import * as presetsApi from "@/lib/presets-api";
-import type { CustomPreset } from "@/lib/presets-api";
+import * as presetsApi from "../lib/presets-api";
+import type { CustomPreset } from "../lib/presets-api";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogDescription,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input";;
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
+} from "./ui/dialog"
+import { Input } from "./ui/input";;
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Textarea } from "./ui/textarea";
+import { Label } from "./ui/label";
+import { Select } from "./ui/select";
 
 const MAX_EXAMPLES = 3;
 const MAX_EXAMPLE_CHARS = 200;
@@ -288,7 +288,6 @@ export function SessionToPresetDialog({ sessionId, agentPreset, onOpenChange }: 
                 <Label>{t("sessionSolution.examplesLabel", { max: MAX_EXAMPLES })}</Label>
                 <div className="flex max-h-44 flex-col gap-1 overflow-y-auto rounded-md border border-border p-2" data-testid="session-solution-examples">
                   {userMsgs.map((m, i) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: the message list is an immutable snapshot fetched for this dialog
                     <label key={i} className="flex items-start gap-2 rounded px-1 py-1 text-sm hover:bg-muted">
                       <Checkbox unstyled
                         checked={picked.includes(i)}

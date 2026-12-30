@@ -6,10 +6,10 @@
 // surface cannot invent a different notion of "adoptable field".
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
-import { Tooltip } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
-import { adoptedKeys, draftFields, type DraftField } from "@/lib/draft-fields";
+import { Button } from "../ui/button";
+import { Tooltip } from "../ui/tooltip";
+import { cn } from "../../lib/utils";
+import { adoptedKeys, draftFields, type DraftField } from "../../lib/draft-fields";
 
 export type { DraftField };
 export { draftFields };
@@ -34,7 +34,6 @@ export function AdoptPanel({
   const list = fields ?? draftFields(draft);
   const [picked, setPicked] = useState<Set<DraftField["key"]>>(new Set());
   // A fresh draft is a fresh review — never carry stale picks across runs.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps 即意图——回调不读 draft，但要随新草稿翻转清空勾选
   useEffect(() => setPicked(new Set()), [draft]);
 
   const toggle = (k: DraftField["key"]) =>

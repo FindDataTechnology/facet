@@ -3,15 +3,15 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Menu, BarChart2 } from "lucide-react";
 import { useChatStore } from "@platform/core";
-import { Chat, ChatHeader, ChatHeaderKit, ChatWelcome, Composer, ConversationShell, ConversationUsageDetails, PendingLane, PlanPanel, WakeStrip } from "@/components/chat-kit";
-import { chatKitComponentsEnabled, chatKitEnabled } from "@/lib/chat-kit-flag";
-import { useBranding } from "@/hooks/useAppConfig";
-import { parseDomainEntry } from "@/lib/domainEntry";
-import { studioHref } from "@/lib/studio-origin";
-import { useRuntimeReady } from "@/lib/runtime-ready";
-import { MemoryRecallCard } from "@/components/MemoryRecallCard";
+import { Chat, ChatHeader, ChatHeaderKit, ChatWelcome, Composer, ConversationShell, ConversationUsageDetails, PendingLane, PlanPanel, WakeStrip } from "../components/chat-kit/index";
+import { chatKitComponentsEnabled, chatKitEnabled } from "../lib/chat-kit-flag";
+import { useBranding } from "../hooks/useAppConfig";
+import { parseDomainEntry } from "../lib/domainEntry";
+import { studioHref } from "../lib/studio-origin";
+import { useRuntimeReady } from "../lib/runtime-ready";
+import { MemoryRecallCard } from "../components/MemoryRecallCard";
 import type { ClientMessage } from "@platform/core";
-import { Button } from "@/components/ui/button";
+import { Button } from "../components/ui/button";
 
 // Chat page: the empty state (ChatWelcome) and the in-session state
 // (ChatHeader + Chat + Composer) are mutually exclusive — they never render
@@ -313,7 +313,6 @@ export function ChatPage({ send, onToggleNav }: Props) {
   // prefillComposer is a stable composer-store setter; re-running on its identity
   // would re-prefill every render. (Was an eslint-disable comment — this repo
   // lints with Biome, so that line did nothing and the rule fired.)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: promptParam is the trigger; prefillComposer is a stable setter and must not retrigger.
   useEffect(() => {
     if (promptParam) prefillComposer(promptParam);
   }, [promptParam]);
@@ -443,7 +442,6 @@ export function ChatPage({ send, onToggleNav }: Props) {
   // still connecting is NOT serviced — the send would be lost and the ref
   // would suppress the retry — so it waits for `status` to arm the effect.
   const servicedUrlRef = useRef<string | null | undefined>(undefined);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `status` is a deliberate trigger — a URL first seen while connecting must re-arm once the socket opens (the send would have been dropped)
   useEffect(() => {
     if (urlSessionId === servicedUrlRef.current) return;
     if (urlSessionId && urlSessionId !== currentSessionId) {

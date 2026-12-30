@@ -24,11 +24,11 @@ import {
   useChatStore,
   type AssistantTurn,
 } from "@platform/core";
-import { showToast } from "@/components/ui/toast";
-import { usePathSaveStates } from "@/hooks/useResourceStatus";
-import { usePreviewStore } from "@/hooks/usePreviewStore";
-import { baseName, fileUrl } from "@/lib/file-preview";
-import { Button } from "@/components/ui/button";
+import { showToast } from "../ui/toast";
+import { usePathSaveStates } from "../../hooks/useResourceStatus";
+import { usePreviewStore } from "../../hooks/usePreviewStore";
+import { baseName, fileUrl } from "../../lib/file-preview";
+import { Button } from "../ui/button";
 
 export function TurnArtifactStrip({ turn }: { turn: AssistantTurn }) {
   const { t } = useTranslation();

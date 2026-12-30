@@ -7,13 +7,13 @@
 
 import { useEffect, useRef } from "react";
 import { WsClient, useChatStore, useCronStore, type ClientMessage, type ServerMessage } from "@platform/core";
-import { useExtensionsStore } from "@/hooks/useExtensionsStore";
-import { useOverlayStore } from "@/hooks/useOverlayStore";
-import { useResourcesStore } from "@/hooks/useResourcesStore";
-import { useFleetStore } from "@/store/fleet-store";
-import { browserSocketFactory } from "@/lib/browser-socket";
-import i18n from "@/i18n";
-import { showToast } from "@/components/Toast";
+import { useExtensionsStore } from "./useExtensionsStore";
+import { useOverlayStore } from "./useOverlayStore";
+import { useResourcesStore } from "./useResourcesStore";
+import { useFleetStore } from "../store/fleet-store";
+import { browserSocketFactory } from "../lib/browser-socket";
+import i18n from "../i18n/index";
+import { showToast } from "../components/Toast";
 
 // In dev (Vite on :5173), Vite doesn't proxy the root WS path — connect
 // directly to the backend. In prod, use same-origin.
@@ -42,7 +42,6 @@ export function useWebSocket(enabled: boolean, identityKey = "") {
   const applyResources = useResourcesStore((s) => s.applyEvent);
   const applyFleet = useFleetStore((s) => s.apply);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: identityKey is a deliberate reconnect trigger — an identity change must tear down and rebuild the socket even though the effect body reads it only via this dep; wsUrl is a stable module function.
   useEffect(() => {
     let cancelled = false;
     if (!enabled) {

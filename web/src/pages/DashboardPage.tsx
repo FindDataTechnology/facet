@@ -12,11 +12,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
-import { settingsPath } from "@/components/settings/sections";
-import { PageShell } from "@/components/ui/page-shell";
-import { SkeletonList, ErrorState } from "@/components/ui/states-kit";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { settingsPath } from "../components/settings/sections";
+import { PageShell } from "../components/ui/page-shell";
+import { SkeletonList, ErrorState } from "../components/ui/states-kit";
+import { cn } from "../lib/utils";
+import { Button } from "../components/ui/button";
 
 interface ServerRow {
   id: string;

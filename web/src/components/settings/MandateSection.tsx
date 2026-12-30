@@ -28,8 +28,8 @@ import {
   LoadingState,
   type DataTableColumn,
 } from "@finddatatechnology/facet-components";
-import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import { Button } from "../ui/button";
+import { Select } from "../ui/select";
 import {
   DOMAINS,
   LEVELS,
@@ -46,7 +46,7 @@ import {
   type MandateLike,
   type Mode,
 } from "./mandate-view";
-import { Input } from "@/components/ui/input";
+import { Input } from "../ui/input";
 
 type Mandate = MandateLike;
 

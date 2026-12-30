@@ -10,8 +10,8 @@ import { Loader2, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useCronStore, type Block, type CronJob } from "@platform/core";
-import { wsSend } from "@/hooks/useWebSocket";
-import { Button } from "@/components/ui/button";
+import { wsSend } from "../hooks/useWebSocket";
+import { Button } from "./ui/button";
 
 const TASK_ID_FROM_RESULT = /- id:\s*(\S+)/;
 

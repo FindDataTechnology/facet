@@ -9,14 +9,14 @@
 
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import * as api from "@/lib/packs-api";
-import type { PackDetail } from "@/lib/packs-api";
-import * as owner from "@/lib/fleet-owner-api";
-import { buildVacantSeats, type VacantEntry } from "@/lib/fleet-vacant-seats";
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input";;
-import { Checkbox } from "@/components/ui/checkbox";
-import { Select } from "@/components/ui/select";
+import * as api from "../../lib/packs-api";
+import type { PackDetail } from "../../lib/packs-api";
+import * as owner from "../../lib/fleet-owner-api";
+import { buildVacantSeats, type VacantEntry } from "../../lib/fleet-vacant-seats";
+import { Button } from "../ui/button"
+import { Input } from "../ui/input";;
+import { Checkbox } from "../ui/checkbox";
+import { Select } from "../ui/select";
 
 type ParamDecl = {
   name: string;

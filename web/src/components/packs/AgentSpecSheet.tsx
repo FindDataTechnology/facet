@@ -21,15 +21,15 @@
 // byte-identical with the pre-sheet e2e suite.
 
 import { useTranslation } from "react-i18next";
-import { Badge } from "@/components/packs/Badge";
-import { MemoryAxes } from "@/components/packs/MemoryAxes";
-import { ConnectorTable } from "@/components/packs/ConnectorTable";
-import { AcceptanceSection, MonitoringSection } from "@/components/packs/ContractSections";
-import { StatusPill } from "@/components/ui/status-pill";
-import { cn } from "@/lib/utils";
-import type { PackManifest, PackDeeds, SpecPillars, SpecTeam } from "@/lib/packs-api";
+import { Badge } from "./Badge";
+import { MemoryAxes } from "./MemoryAxes";
+import { ConnectorTable } from "./ConnectorTable";
+import { AcceptanceSection, MonitoringSection } from "./ContractSections";
+import { StatusPill } from "../ui/status-pill";
+import { cn } from "../../lib/utils";
+import type { PackManifest, PackDeeds, SpecPillars, SpecTeam } from "../../lib/packs-api";
 import { DeedsSection, DeedsList } from "./DeedsSection";
-import { Select } from "@/components/ui/select";
+import { Select } from "../ui/select";
 // 重新导出：PackPillarsEditor 一直从这里取这两个类型（它们原本就定义在本文件里）。
 export type { SpecPillars, SpecTeam };
 
@@ -638,7 +638,6 @@ function OutputSection({ board, testId, anchor }: {
       <h2 className="mb-2 font-medium">{t("packs.specSheet.output")}</h2>
       <ul className="space-y-2">
         {board.map((card, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: 卡片的身份是 (artifact,title) 组合，同一张可以重复出现。
           <li key={`${i}-${card.title}`} className="rounded-md border border-border/60 bg-background/60 px-3 py-1.5" data-testid={`${testId}-card-${i}`}>
             <div className="flex flex-wrap items-baseline gap-2">
               <span className="text-sm text-foreground">{card.title}</span>
@@ -890,7 +889,6 @@ export function AgentSpecSheet({
               {!!a.rhythm?.length && (
                 <div className="flex flex-wrap gap-1 mt-1" data-testid={`${testIdPrefix}-agent-rhythm-default-${a.id}`}>
                   {a.rhythm.map((r, j) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: a rhythm can repeat (same cadence twice a day), so the index is part of the identity, not a stand-in for one.
                     <span key={`${r.daily ?? r.every}-${r.do ?? ""}-${j}`} className="rounded-full border border-border px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
                       {r.daily ?? r.every}
                       {r.do ? ` · ${r.do.slice(0, 18)}${r.do.length > 18 ? "…" : ""}` : ""}

@@ -60,7 +60,8 @@
     "labelValue": "{{label}}: {{value}}",
     "withCount": "{{label}}（{{count}}）",
     "withDetail": "{{label}}（{{detail}}）",
-    "parens": "（{{text}}）"
+    "parens": "（{{text}}）",
+    "objectFocusMissing": "このオブジェクトは存在しません"
   },
   "nav": {
     "inbox": "受信箱",
@@ -105,7 +106,19 @@
     "projects": "プロジェクト",
     "comm": "交流センター",
     "primaryMobile": "メインナビゲーション",
-    "more": "その他"
+    "more": "その他",
+    "workbench": "ワークベンチ",
+    "office": "ドキュメント",
+    "abilities": "能力",
+    "domains": "ドメイン",
+    "product-blueprints": "プロダクト設計図",
+    "zone": {
+      "workbench": "ワークベンチ",
+      "chat": "チャット",
+      "assets": "ナレッジ資産",
+      "capabilities": "能力供給",
+      "run": "実行と連携"
+    }
   },
   "trace": {
     "title": "トレース",
@@ -2335,7 +2348,8 @@
       "mypacks": "マイチャート",
       "rbac": "権限と判断",
       "comm": "交流センター",
-      "infra": "インフラ"
+      "infra": "インフラ",
+      "home": "ワークスペース"
     },
     "account": {
       "menuLabel": "アカウント",
@@ -8274,6 +8288,9 @@
       "facesLabel": "(ja) Entry points",
       "uses": "(ja) Capabilities used ({{count}})",
       "readSolution": "(ja) View solution"
+    },
+    "recruitment": {
+      "browse": "採用応募"
     }
   },
   "recruitmentProvenance": {
@@ -8711,5 +8728,125 @@
     "runtimeUpToDate": "最新です",
     "runtimePending": "{{sha}} への更新待ち",
     "runtimeDiskWarn": "ディスク残量注意"
+  },
+  "facetNav": {
+    "abilities": "能力",
+    "abilitiesCatalog": "カタログ",
+    "abilitiesBoard": "ポートフォリオ",
+    "resources": "リソース",
+    "dashboards": "ダッシュボード",
+    "console": "コンソール",
+    "consoleHint": "制作スタジオ／チーム／基盤層／権限／交流／設定",
+    "groupHint": "このグループの他の入口"
+  },
+  "facetHome": {
+    "title": "ワークスペース",
+    "greeting": "おかえりなさい、{{email}}",
+    "subtitle": "ダッシュボード・能力・データはここから。組み立ては「リソース」、運用と統制は「コンソール」にあります。",
+    "actions": {
+      "dashboards": "ダッシュボードを開く",
+      "abilities": "能力を見る",
+      "packs": "エージェント市場"
+    },
+    "stats": {
+      "label": "規模の概要",
+      "boards": "ダッシュボード",
+      "specs": "ワークベンチの型",
+      "abilities": "能力",
+      "domains": "領域"
+    },
+    "boards": {
+      "title": "ダッシュボード",
+      "hint": "プラットフォーム面とレイヤー面を並べます。機能セット由来の面は下の「導入済み機能セット」にまとまります",
+      "open": "ダッシュボードワークベンチへ",
+      "emptyTitle": "開けるダッシュボードがありません",
+      "emptyHint": "ダッシュボードはプラットフォーム宣言かインストール済み機能セットから来ます。どちらも無ければここは空です。",
+      "more": "{{total}} 件中 {{shown}} 件を表示"
+    },
+    "specs": {
+      "title": "ワークベンチの型",
+      "hint": "workbench-spec/1 のダッシュボード型。同じ spec を両ホストが同じ形で描画します",
+      "meta": "{{groups}} グループ",
+      "emptyTitle": "ワークベンチの型がありません",
+      "emptyHint": "spec ディレクトリが空か読めません。ここには実在する spec だけを並べます。"
+    },
+    "abilities": {
+      "title": "能力マップ",
+      "hint": "領域ごとの能力。各領域が自分の能力とダッシュボード束縛を持ちます",
+      "open": "能力カタログを開く",
+      "count": "{{count}} の能力",
+      "emptyTitle": "能力カタログを読めません",
+      "emptyHint": "カタログは /api/ability-catalog 提供です。読めないときは数を推測しません。"
+    },
+    "packs": {
+      "title": "導入済み機能セット",
+      "hint": "導入済みの機能セットとその面",
+      "open": "導入済みを管理",
+      "views": "{{count}} の面",
+      "emptyTitle": "機能セットが未導入です",
+      "emptyHint": "市場から導入すると、その看板が上に現れます。"
+    },
+    "partial": "一部の読み取り面が取得できませんでした：{{faces}}（この部分は既定値表示で、空データではありません）",
+    "faces": {
+      "dashboards": "ダッシュボード目録",
+      "mypacks": "導入済み機能セット",
+      "specs": "ワークベンチの型",
+      "catalog": "能力カタログ"
+    },
+    "error": {
+      "load": "ワークスペースのホームはどのデータ面も読めませんでした（{{reason}}）"
+    },
+    "sourcePack": "機能セット"
+  },
+  "workbench": {
+    "title": "ワークベンチ",
+    "subtitle": "あなたを待つもの、進行中のもの、詰まっているものを 1 ページに。",
+    "refresh": "更新",
+    "retry": "再試行",
+    "loading": "読み込み中…",
+    "notLoaded": "未読み込み",
+    "asOf": "{{time}} 時点 · 各ソースは個別に更新",
+    "viewAll": "すべて表示",
+    "waiting": {
+      "title": "あなた待ち",
+      "high": "高",
+      "empty": "待っているものはありません",
+      "emptyHint": "新しい受信箱項目・承認・署名待ちがここに表示されます。",
+      "open": "受信箱へ",
+      "actionFailed": "操作に失敗しました。再試行してください",
+      "laneErrors": "{{n}} 件の受信箱ソースが失敗しました。結果が不完全な場合があります"
+    },
+    "active": {
+      "title": "進行中",
+      "flows": "フローカード",
+      "fleets": "エージェントチーム",
+      "inbox": "処理中の受信箱",
+      "cron": "自動化タスク",
+      "count": "{{n}} 件"
+    },
+    "blocked": {
+      "title": "停止・異常",
+      "inboxLanes": "失敗した受信箱ソース",
+      "machines": "オフライン・無応答のマシン",
+      "flows": "ブロック / 失敗したフローカード",
+      "cron": "失敗した自動化タスク",
+      "none": "なし",
+      "sourceError": "読み込み失敗"
+    },
+    "workspace": {
+      "title": "マイワークスペース",
+      "projects": "プロジェクト",
+      "machines": "マシン",
+      "resources": "最近の成果",
+      "sessions": "最近のチャット",
+      "noProjects": "プロジェクトはまだありません",
+      "noResources": "成果はまだありません",
+      "noSessions": "チャットはまだありません",
+      "untitledSession": "無題のチャット",
+      "projectSessions": "{{n}} チャット",
+      "projectPending": "{{n}} 未署名",
+      "machinesSummary": "{{online}} / {{total}} オンライン",
+      "moreResources": "成果 合計 {{n}} 件"
+    }
   }
 }

@@ -12,12 +12,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 import { setDefault, type DiscoveryStatus } from "@platform/core";
 import { useChatStore } from "@platform/core";
-import { wsSend } from "@/hooks/useWebSocket";
-import { cn } from "@/lib/utils";
-import { Select } from "@/components/ui/select";
+import { wsSend } from "../../hooks/useWebSocket";
+import { cn } from "../../lib/utils";
+import { Select } from "../ui/select";
 
 interface Props {
   providerId: string;

@@ -7,8 +7,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatStore } from "@platform/core";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { cn } from "../lib/utils";
+import { Button } from "./ui/button";
 
 export interface SlashCommand {
   label: string; // e.g. "/model" or "/skill:foo"

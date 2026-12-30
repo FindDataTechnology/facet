@@ -11,17 +11,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { FocusOverlay } from "@platform/core";
-import { fetchOverlay, saveOverlay, type OverlayDoc } from "@/lib/overlay-api";
+import { fetchOverlay, saveOverlay, type OverlayDoc } from "../lib/overlay-api";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { useOverlayStore } from "@/hooks/useOverlayStore";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+} from "./ui/dialog";
+import { useOverlayStore } from "../hooks/useOverlayStore";
+import { cn } from "../lib/utils";
+import { Button } from "./ui/button";
 
 const EMPTY: FocusOverlay = { addMcp: [], removeMcp: [], addSkills: [], removeSkills: [] };
 
@@ -132,7 +132,6 @@ export function OverlayPanel({ role, open, onOpenChange }: Props) {
   // listing the guards as deps would refetch on every doc update.
   const liveRef = useRef({ open: false, load: null as null | (() => Promise<void>) });
   liveRef.current = { open, load };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pulse is the sole trigger by design; open/load are read through liveRef exactly so doc updates do not refetch
   useEffect(() => {
     if (liveRef.current.open) void liveRef.current.load?.();
   }, [pulse]);

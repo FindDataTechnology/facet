@@ -2,7 +2,7 @@
 //
 // 抽成纯函数是为了让 `node --test` 能直接验证「显示数 = 可见卡数」而不引入
 // React 测试器；组件只负责把 state 传进来。
-import type { PackSummary } from "@/lib/packs-api";
+import type { PackSummary } from "../../lib/packs-api";
 
 /** 空态「清除筛选」要复位的全部输入。URL 写入与 state 复位共用这一份，
  *  否则输入框与地址栏会各说各话。 */

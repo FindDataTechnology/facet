@@ -12,9 +12,9 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ConsoleBody } from "@/components/console/ConsoleBody";
-import type { ConsoleViewModel } from "@/components/console/console-types";
-import { fetchConsoleHandle, type ConsoleHandle } from "@/lib/fleet-owner-api";
+import { ConsoleBody } from "../console/ConsoleBody";
+import type { ConsoleViewModel } from "../console/console-types";
+import { fetchConsoleHandle, type ConsoleHandle } from "../../lib/fleet-owner-api";
 
 type State =
   | { kind: "loading" }

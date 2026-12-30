@@ -26,8 +26,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Globe } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ErrorState, LoadingState } from "@finddatatechnology/facet-components";
-import { useAuthStore } from "@/hooks/useAuth";
-import { cn } from "@/lib/utils";
+import { useAuthStore } from "../../hooks/useAuth";
+import { cn } from "../../lib/utils";
 import {
   fetchWebsearchConfig,
   saveWebsearchConfig,
@@ -39,10 +39,10 @@ import {
   type WebsearchTestResult,
   type WebsearchUserKey,
   type WebsearchPoolStatus,
-} from "@/lib/websearch-api";
+} from "../../lib/websearch-api";
 import { sharedServiceSaveBody, userKeySaveBody } from "./search-service-view";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 
 const inputCls =
   "w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none";

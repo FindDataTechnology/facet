@@ -4,10 +4,10 @@
 // Pages own data loading, routing and the back link; this file owns the shape.
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { packLabels, cardEvidenceState, packHref, domainTrialPrompt, readVerdict, verdictView, employerAnchorKind, capabilityUsesRows, abilityRows, employerReadingStale, type Domain, type DomainCapability, type Surface } from "@/lib/domainsRender";
-import { localizeAbilityDescription, localizeAbilityLabel, localizeDomainLabel, localizeLineLabel, localizePackLabel } from "@/lib/localizedContent";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { packLabels, cardEvidenceState, packHref, domainTrialPrompt, readVerdict, verdictView, employerAnchorKind, capabilityUsesRows, abilityRows, employerReadingStale, type Domain, type DomainCapability, type Surface } from "../../lib/domainsRender";
+import { localizeAbilityDescription, localizeAbilityLabel, localizeDomainLabel, localizeLineLabel, localizePackLabel } from "../../lib/localizedContent";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { SolutionOpsSection, type SolutionOpsPayload } from "./SolutionOpsSection";
 import { AlertDeliveryLogSection, type AlertDeliveryLogPayload } from "./AlertDeliveryLogSection";
 import { SolutionLayers } from "./SolutionLayers";

@@ -24,8 +24,8 @@ import { Bot, ExternalLink, HelpCircle, Users, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useChatStore } from "@platform/core";
 import type { ClientMessage } from "@platform/core";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { cn } from "../lib/utils";
+import { Button } from "./ui/button";
 
 // The pack agent ids the official Builder packs publish. A deployment without
 // those packs has no such roster entry, and the door must say that rather than

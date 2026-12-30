@@ -5,9 +5,9 @@
 // versions, contracts and append-only lineage).
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { catalogAbilities, filterCatalogAbilities, hydrateDomainAbilities, packHref, type DomainPayload } from "@/lib/domainsRender";
-import { localizeAbilityDescription, localizeAbilityLabel, localizeDomainLabel, localizePackLabel } from "@/lib/localizedContent";
-import { useAuthStore } from "@/hooks/useAuth";
+import { catalogAbilities, filterCatalogAbilities, hydrateDomainAbilities, packHref, type DomainPayload } from "../../lib/domainsRender";
+import { localizeAbilityDescription, localizeAbilityLabel, localizeDomainLabel, localizePackLabel } from "../../lib/localizedContent";
+import { useAuthStore } from "../../hooks/useAuth";
 import {
   abilityManifestList,
   getVersionedAbility,
@@ -44,7 +44,7 @@ import {
   type VersionedAbilityRollout,
   type VersionedAbilitySummary,
   type VersionedAbilityManifest,
-} from "@/lib/abilities-client";
+} from "../../lib/abilities-client";
 
 function nextPatchVersion(version: string): string {
   const match = /^(\d+)\.(\d+)\.(\d+)(.*)$/.exec(version.trim());

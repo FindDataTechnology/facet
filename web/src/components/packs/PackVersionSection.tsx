@@ -11,11 +11,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import * as api from "@/lib/packs-api";
-import type { PackManifest, PackVersionRow } from "@/lib/packs-api";
+import * as api from "../../lib/packs-api";
+import type { PackManifest, PackVersionRow } from "../../lib/packs-api";
 import { shapeOf, diffShape, changedOnly, type ShapeDiffRow } from "./version-diff";
-import { Button } from "@/components/ui/button";
-import { Table } from "@/components/ui/table";
+import { Button } from "../ui/button";
+import { Table } from "../ui/table";
 
 export function PackVersionSection({
   packId,

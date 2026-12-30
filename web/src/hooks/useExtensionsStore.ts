@@ -15,8 +15,8 @@ import type {
   FacetMarketConnection,
   PaperTradingConnection,
 } from "@platform/core";
-import { connectorSessionLive, mintConnectorToken, suggestSlot } from "@/lib/connector-mint";
-import i18n from "@/i18n";
+import { connectorSessionLive, mintConnectorToken, suggestSlot } from "../lib/connector-mint";
+import i18n from "../i18n/index";
 
 // Supply-annotation reads state the UI locale (add-mcp-annotation-overlay):
 // the server resolves and falls back to zh; the client never picks fields.
@@ -25,7 +25,7 @@ const uiLocale = (): string | undefined => {
   return typeof lang === "string" && lang ? lang : undefined;
 };
 import type { ServerMessage } from "@platform/core";
-import { mintConfigFrom, mintRegistryToken, registrySessionLive } from "@/lib/registry-mint";
+import { mintConfigFrom, mintRegistryToken, registrySessionLive } from "../lib/registry-mint";
 
 interface ExtensionsState {
   mcpServers: McpServer[];

@@ -4,13 +4,13 @@
 // locale <select> occupied permanent space in the sidebar footer.
 
 import { useTranslation } from "react-i18next";
-import { useTheme, type Theme } from "@/hooks/useTheme";
-import { useLanguage } from "@/i18n/useLanguage";
-import type { Locale } from "@/i18n/config";
-import { showToast } from "@/components/ui/toast";
-import { cn } from "@/lib/utils";
-import { Select } from "@/components/ui/select";
-import { Button } from "@/components/ui/button";
+import { useTheme, type Theme } from "../../hooks/useTheme";
+import { useLanguage } from "../../i18n/useLanguage";
+import type { Locale } from "../../i18n/config";
+import { showToast } from "../ui/toast";
+import { cn } from "../../lib/utils";
+import { Select } from "../ui/select";
+import { Button } from "../ui/button";
 
 export function GeneralSection() {
   const { t } = useTranslation();

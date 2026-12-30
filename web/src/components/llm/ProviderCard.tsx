@@ -8,13 +8,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Trash2, Lock, Unlock, Globe, ListPlus, RotateCcw } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 import { TestConnectionButton } from "./TestConnectionButton";
 import { SyncModelsButton } from "./SyncModelsButton";
 import { ModelList, relativeTime } from "./ModelList";
 import { ModelListEditor } from "./ModelListEditor";
 import { updateProvider, clearOverride, type LlmProvider } from "@platform/core";
-import { Input } from "@/components/ui/input";
+import { Input } from "../ui/input";
 
 // 探测年龄摘要（ciyuan-roster-refresh：探测年龄 MUST 可见）。
 // 用**最新**的 probedAt 当「上次探测」：它一旦早于 7 天，说明整批判定都已经过期
