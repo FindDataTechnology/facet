@@ -643,6 +643,39 @@ const CHECKS = {
     }
     return "真跑：默认配置未启用隔离，行为与启用前逐字节一致且事件标注 isolation=off（A2）";
   },
+  "us-wxr-child-isolation-enforced.A1": () => {
+    // win32 启用隔离 → 原生 Job Object 后端（C# P/Invoke：CreateJobObjectW +
+    // SetInformationJobObject(KILL_ON_JOB_CLOSE|JOB_MEMORY|PROCESS_MEMORY + CPU
+    // 硬上限) + AssignProcessToJobObject + TerminateJobObject）；配置与降级原因
+    // 可断言；在真实 Windows 主机上同一测试实测进程树随 Job 关闭终止与内存上限通知。
+    try {
+      const out = execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A1", "--test-reporter=tap", "agent-runner/test/child-isolation-enforced.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (!/# pass 1/.test(out) || !/# fail 0/.test(out)) fail(`child-isolation-enforced A1 未产出 pass 1/fail 0：${out.slice(-400)}`);
+    } catch (e) {
+      fail(`child-isolation-enforced A1 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑：win32 启用隔离走原生 Job Object 后端（KILL_ON_JOB_CLOSE + 内存/CPU 硬上限），配置与降级原因可断言，真机验证进程树随 Job 关闭终止与内核内存通知（A1）";
+  },
+  "us-wxr-child-isolation-enforced.A2": () => {
+    // Linux 真机 cgroup v2：每 child 独立 cgroup + memory.oom.group=1，超限
+    // child+孙进程被内核整树终止（事件 kernel_enforced/terminated_by_kernel），
+    // 兄弟 child 继续服务；无委派降级 portable 并标 degraded。
+    try {
+      const out = execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A2", "--test-reporter=tap", "agent-runner/test/child-isolation-enforced.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (!/# pass 1/.test(out) || !/# fail 0/.test(out)) fail(`child-isolation-enforced A2 未产出 pass 1/fail 0：${out.slice(-400)}`);
+    } catch (e) {
+      fail(`child-isolation-enforced A2 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑/降级：Linux cgroup v2 内核级整树终止（child+孙进程）且兄弟 child 继续服务，事件带 kernel_enforced；无委派降级 portable 标 degraded（A2）";
+  },
   "us-wx-call-trace.acc-wx-trace-1": () => {
     // 真跑 fd-wanxing Runtime Plane：经稳定入口的调用 → 时间窗/调用方回查
     // /api/fleet/v1/workloads/:id/invocations → 记录字段齐全且与 usage/cost 对账。
@@ -769,6 +802,39 @@ const CHECKS = {
     }
     return "真跑：匹配画像节点上线后领取并执行 work，run 事件记录 node/labels";
   },
+  "us-wxr-node-placement-gate.A1": () => {
+    // 真跑 work 内核 + 账本闸（内存 work store）：共享账本里旧 bundle 节点
+    // （节点记录没有 profile）对声明 requires.resources 的卡领取被账本拒绝
+    // （保持 pending，code=NODE_PROFILE_MISSING / detail.reason=node_profile_missing
+    // 且 message 含「节点不支持/无画像」）；已上报画像且满足诉求的节点领取执行，
+    // run 记录 node/labels。
+    try {
+      execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A1 ", "test/facet-work-node-placement-gate.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+    } catch (e) {
+      fail(`node-placement-gate A1 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑：旧 bundle 节点（账本无画像）领取 requires.resources 卡被拒（node_profile_missing，保持 pending），已上报画像且满足诉求的节点领取并记录 node/labels";
+  },
+  "us-wxr-node-placement-gate.A2": () => {
+    // 真跑 work 内核：三台升级画像能力的节点心跳记录都带 profile/labels；
+    // gpu>0 的卡只落到显式声明 gpu 的节点，默认画像（gpu=0）节点跳过并给出
+    // no_matching_node + unmatched gpu(1>0)。真机三台 Windows 节点升级与
+    // gpu 卡实证另见 docs/tide/sprints/sprint-1798655533243/pkt-018-change-summary/real-host-evidence.md。
+    try {
+      execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A2 ", "test/facet-work-node-placement-gate.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+    } catch (e) {
+      fail(`node-placement-gate A2 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑：三台升级画像节点心跳带 profile/labels，gpu>0 卡只落显式声明 gpu 的节点（其余 no_matching_node）";
+  },
   "us-wxr-deploy-convergence.A1": () => {
     // 真跑 fd-wanxing PG 数据面：旧 SQLite 数据目录（真实 observer/facade store
     // 写入历史行）→ scripts/import-wanxing-pg.mjs 迁入临时 PostgreSQL（role=wanxing /
@@ -813,6 +879,38 @@ const CHECKS = {
     }
     return "真跑：kill -9 leader 后 30s 内 standby 接管且该轮 work 不被执行两次（A2）";
   },
+  "us-wxr-leader-partition.A1": () => {
+    // 真跑：内存 PG 替身模拟选举连接被分区（语句/心跳挂起、旧会话仍占锁直至
+    // releaseDeadSession），可注入时钟与小超时（30-40ms，默认 10s，≤30s 预算）：
+    // 持锁 leader 自我降级 standby 且控制器不再 list/drive goal，分区恢复后重新参选，
+    // 任意时刻至多一个 leader。
+    try {
+      const out = execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A1", "--test-reporter=tap", "test/fleet-leader-partition.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (!/# pass [1-9]/.test(out) || !/# fail 0/.test(out)) fail(`leader-partition A1 未产出 pass≥1/fail 0：${out.slice(-400)}`);
+    } catch (e) {
+      fail(`leader-partition A1 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑：分区使 leader 在自检超时内自我降级 standby 且停止驱动 goal，恢复后重新参选，同刻最多一个 leader（A1）";
+  },
+  "us-wxr-leader-partition.A2": () => {
+    // 真跑：新建选举连接的配置对象断言 TCP keepalive 已开启且初始延迟 ≤10s
+    // （keepAlive=true，keepAliveInitialDelayMillis=5000）。
+    try {
+      const out = execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A2", "--test-reporter=tap", "test/fleet-leader-partition.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (!/# pass [1-9]/.test(out) || !/# fail 0/.test(out)) fail(`leader-partition A2 未产出 pass≥1/fail 0：${out.slice(-400)}`);
+    } catch (e) {
+      fail(`leader-partition A2 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑：选举连接配置 keepAlive=true 且 keepAliveInitialDelayMillis=5000（≤10s）（A2）";
+  },
   "us-wxr-tenant-fairness.A1": () => {
     // 真跑 ChildManager 槽位准入：租户 A 打满自身配额进入排队，B/C 仍立即获得槽位并完成。
     try {
@@ -840,6 +938,35 @@ const CHECKS = {
       fail(`tenant-fairness A2 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
     }
     return "真跑：tenant_quota 声明生效且非法声明被结构化拒绝（A2）";
+  },
+  "us-wxr-tenant-quota-shared.A1": () => {
+    // 真跑 PG 共享账本：两个 ChildManager 副本接入同一 PostgreSQL schema，
+    // 租户 max_concurrent=2 各占 1 槽后第三个请求排队不超发，释放后按先来先得获槽并归还。
+    try {
+      const out = execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A1", "--test-reporter=tap", "agent-runner/test/tenant-quota-shared.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 90_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (!/# pass 1/.test(out) || !/# fail 0/.test(out)) fail(`tenant-quota-shared A1 未产出 pass 1/fail 0：${out.slice(-400)}`);
+    } catch (e) {
+      fail(`tenant-quota-shared A1 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑 PG：两副本共享租户配额账本、第三个请求排队不超发、释放后公平获槽并归还（A1）";
+  },
+  "us-wxr-tenant-quota-shared.A2": () => {
+    // 真跑 PG 共享账本：排队请求超过 tenant_queue_timeout_ms 以 TENANT_QUEUE_TIMEOUT 拒绝并记事件，队列无残留等待者。
+    try {
+      const out = execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A2", "--test-reporter=tap", "agent-runner/test/tenant-quota-shared.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 90_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (!/# pass 1/.test(out) || !/# fail 0/.test(out)) fail(`tenant-quota-shared A2 未产出 pass 1/fail 0：${out.slice(-400)}`);
+    } catch (e) {
+      fail(`tenant-quota-shared A2 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑 PG：排队超时以 TENANT_QUEUE_TIMEOUT 结构化拒绝并记事件、无残留等待者（A2）";
   },
   "us-wxr-lease-semantics.A1": () => {
     // 真跑 execution-lease：serving 租约心跳停超时 → 回收为 expired 且 attempt+1，
@@ -869,6 +996,36 @@ const CHECKS = {
       fail(`lease-semantics A2 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
     }
     return "真跑：同 lease_id+attempt 重复投递不二次执行并返回既有终态（A2）";
+  },
+  "us-wxr-lease-durability.A1": () => {
+    // 真跑 lease-durability：带持久化文件的租约表产生完整事件流后，新表从同一文件重建；
+    // 重复投递同一 lease_id+attempt 不二次执行并返回既有终态；新 attempt 为 rerun/resume。
+    try {
+      const out = execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A1", "--test-reporter=tap", "agent-runner/test/lease-durability.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (!/# pass [1-9]/.test(out) || !/# fail 0/.test(out)) fail(`lease-durability A1 未产出 pass≥1/fail 0：${out.slice(-400)}`);
+    } catch (e) {
+      fail(`lease-durability A1 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑：事件文件重建租约表，重复投递返回既有终态，新 attempt 为 rerun/resume（A1）";
+  },
+  "us-wxr-lease-durability.A2": () => {
+    // 真跑 lease-durability：a2a 元数据 lease_id/attempt 进入租约路径（同 task_id+attempt 不二次执行），
+    // 启用周期回收的 ChildManager 后台自动把超时 serving 租约置 expired 且 attempt+1。
+    try {
+      const out = execFileSync(
+        process.execPath,
+        ["--test", "--test-name-pattern", "^A2", "--test-reporter=tap", "agent-runner/test/lease-durability.test.mjs"],
+        { cwd: ROOT, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (!/# pass [1-9]/.test(out) || !/# fail 0/.test(out)) fail(`lease-durability A2 未产出 pass≥1/fail 0：${out.slice(-400)}`);
+    } catch (e) {
+      fail(`lease-durability A2 真跑失败：${(e?.stderr || e?.stdout || e?.message || e).toString().slice(-600)}`);
+    }
+    return "真跑：a2a 自动携带 leaseId/attempt 去重，后台周期回收自动置 expired+attempt+1（A2）";
   },
 };
 const check = CHECKS[`${story}.${scenario}`];
