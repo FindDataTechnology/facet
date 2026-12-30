@@ -51,6 +51,8 @@ import { registerFleetRoutes } from "./fleets-routes.js";
 import { registerMobileDispatchRoutes } from "./mobile-dispatch-routes.js";
 import { registerMobileWorkRoutes } from "./mobile-work-routes.js";
 import { registerTideNodeDispatchRoutes } from "./tide-node-dispatch.js";
+import "../server/content-pack.js"; // registers the content/video dispatch pack adapter
+import { registerDispatchKernelRoutes } from "./dispatch-kernel-routes.js";
 import { registerSolutionRoutes } from "./solution-routes.js";
 import { registerAbilityRoutes } from "./ability-routes.js";
 import { createAbilityStore } from "../lib/ability-store.js";
@@ -725,7 +727,14 @@ registerTideConfigRoute(app, {
 // so there is no operator data to keep behind a local-only gate; the DATA
 // endpoints the dashboard reads keep their own auth/CORS. Unknown or
 // uninstalled pack ⇒ 404, which is what makes uninstall close the URL.
-registerPackDashboardRoutes(app, { getInstalledPack: (packId) => db.getInstalledPack(packId), resolveUser, rbacStore });
+registerPackDashboardRoutes(app, {
+  getInstalledPack: (packId) => db.getInstalledPack(packId),
+  resolveUser,
+  // No PG pool = explicit test/local SQLite fixture: pack dashboards are public
+  // static bytes, so there is no RBAC store to ask (the SQLite fixture has no
+  // rbac_policies table and the authorizer would fail-closed every dashboard).
+  rbacStore: rbacPool ? rbacStore : null,
+});
 
 // My chart packs (add-facet-pack-dashboard-ia): the "我的" dashboard lists the
 // packs this owner published; read-only, owner-scoped through resolveUser.
@@ -745,6 +754,11 @@ registerMobileWorkRoutes(app, { resolveUser });
 // worker claims as that node id and commits in its own worktree; an offline
 // node or missing harness keeps the card offered with a named reason.
 registerTideNodeDispatchRoutes(app, { resolveUser });
+
+// FACET dispatch kernel visible surface: registered pack adapters + shared
+// slot pool/landing lock status. Pack adapters (Tide first) plug into the
+// generic kernel in packages/facet-runtime/src/dispatch.js.
+registerDispatchKernelRoutes(app, { resolveUser });
 
 // Solution projection API (read-only domain details + install state + evidence placeholder).
 registerSolutionRoutes(app, {
