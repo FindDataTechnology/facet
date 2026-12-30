@@ -6,17 +6,26 @@
 //   node scripts/domain-pattern.mjs validate [--json] [--strict] [--repo <dir>]
 //   node scripts/domain-pattern.mjs plan   --domain <id> [--json] [--repo <dir>]
 //   node scripts/domain-pattern.mjs verify --domain <id> [--json] [--strict] [--repo <dir>]
-//   node scripts/domain-pattern.mjs apply  --domain <id> [--write] [--json] [--repo <dir>]
+//   node scripts/domain-pattern.mjs verify --all [--json] [--repo <dir>]
+//   node scripts/domain-pattern.mjs apply  --domain <id> [--write] [--upgrade] [--migrate] [--json] [--repo <dir>]
+//   node scripts/domain-pattern.mjs apply  --all [--write] [--upgrade] [--migrate] [--json] [--repo <dir>]
+//   node scripts/domain-pattern.mjs diff   --domain <id> [--json] [--repo <dir>]
+//   node scripts/domain-pattern.mjs diff   <id>@<from> <id>@<to> [--json] [--repo <dir>]
 //
 // Exit codes: 0 clean, 1 gaps / validation errors / --strict unmet, 2 usage error.
 
 import path from "node:path";
 import {
+  applyAllDomainPatterns,
   applyDomainPattern,
+  diffDomainPatternPin,
+  diffPatternVersions,
   loadPatternDocs,
   loadPatternMap,
+  parsePatternPin,
   planDomainPattern,
   validateDomainPatterns,
+  verifyAllDomainPatterns,
   verifyDomainPattern,
 } from "../lib/domain-pattern.js";
 
@@ -27,6 +36,9 @@ function parseArgs(argv) {
     if (a === "--json") args.json = true;
     else if (a === "--strict") args.strict = true;
     else if (a === "--write") args.write = true;
+    else if (a === "--upgrade") args.upgrade = true;
+    else if (a === "--migrate") args.migrate = true;
+    else if (a === "--all") args.all = true;
     else if (a === "--repo") args.repo = argv[++i];
     else if (a === "--domain") args.domain = argv[++i];
     else if (a.startsWith("--")) {
@@ -54,8 +66,8 @@ function main() {
     console.error(`未知参数：${args.unknown}`);
     process.exit(2);
   }
-  if (!cmd || !["list", "validate", "plan", "verify", "apply"].includes(cmd)) {
-    console.error("用法：node scripts/domain-pattern.mjs <list|validate|plan|verify|apply> [--domain <id>] [--json] [--strict] [--write] [--repo <dir>]");
+  if (!cmd || !["list", "validate", "plan", "verify", "apply", "diff"].includes(cmd)) {
+    console.error("用法：node scripts/domain-pattern.mjs <list|validate|plan|verify|apply|diff> [--domain <id>] [--all] [--json] [--strict] [--write] [--upgrade] [--migrate] [--repo <dir>]");
     process.exit(2);
   }
 
@@ -83,9 +95,67 @@ function main() {
     process.exit(!res.ok || strictFail ? 1 : 0);
   }
 
+  if (cmd === "diff") {
+    let res;
+    if (args.domain) {
+      res = diffDomainPatternPin({ root, domain: args.domain });
+    } else {
+      const [a, b] = args._.slice(1);
+      const pa = parsePatternPin(a);
+      const pb = parsePatternPin(b);
+      if (!pa || !pb || pa.id !== pb.id) {
+        console.error("diff 需要 --domain <id> 或同一范式的两个 pin：<id>@<from> <id>@<to>");
+        process.exit(2);
+      }
+      res = diffPatternVersions({ root, patternId: pa.id, from: pa.version, to: pb.version });
+    }
+    if (args.json) console.log(JSON.stringify(res, null, 2));
+    else if (!res.ok) console.error(`diff 失败：${res.error}`);
+    else {
+      const label = res.domain ? `${res.domain}（pin ${res.pinnedPin} → 最新 ${res.latestPin}）` : `${res.patternId}@${res.from} → ${res.patternId}@${res.to}`;
+      const changed = res.sections.filter((s) => s.status !== "unchanged");
+      console.log(`${label}  behind=${res.behind === true}  变更字段=${res.changedFields.length}`);
+      for (const s of changed) {
+        const preview = s.status === "changed" ? `: ${JSON.stringify(s.before)} → ${JSON.stringify(s.after)}` : `: ${JSON.stringify(s.after ?? s.before)}`;
+        console.log(`  [${s.status}] ${s.field}${preview}`);
+      }
+    }
+    process.exit(res.ok ? 0 : 1);
+  }
+
   if (cmd === "plan" || cmd === "verify" || cmd === "apply") {
+    if (cmd === "verify" && args.all) {
+      const portfolio = verifyAllDomainPatterns({ root });
+      if (args.json) console.log(JSON.stringify(portfolio, null, 2));
+      else if (portfolio.error) console.error(`verify --all 失败：${portfolio.error}`);
+      else {
+        const c = portfolio.counts;
+        console.log(`全量 verify：${c.domains} 个领域  ok=${c.ok} gap=${c.gap} exempt=${c.exempt} unpinned=${c.unpinned}  gates pass=${c.gatePass} gap=${c.gateGap} pending=${c.gatePending}`);
+        for (const r of portfolio.rows) {
+          const open = r.openGates.length ? `  open=${r.openGates.map((g) => `${g.id}(${g.status})`).join(",")}` : "";
+          console.log(`  [${r.status}] ${r.domain}  ${r.pattern ?? "-"}  pass=${r.gatesPass}/${r.gatesPass + r.gatesGap + r.gatesPending}${open}`);
+        }
+      }
+      process.exit(portfolio.ok ? 0 : 1);
+    }
+    if (cmd === "apply" && args.all) {
+      const res = applyAllDomainPatterns({ root, write: Boolean(args.write), upgrade: Boolean(args.upgrade), migrate: Boolean(args.migrate) });
+      if (args.json) console.log(JSON.stringify(res, null, 2));
+      else if (res.error) console.error(`apply --all 失败：${res.error}`);
+      else {
+        console.log(`全量 apply${res.write ? "（已写入）" : "（dry-run）"}${res.upgrade ? " [upgrade]" : ""}${res.migrate ? " [migrate]" : ""} ok=${res.ok} domains=${res.domains.length} written=${res.written.length} planned=${res.planned.length}`);
+        for (const d of res.domains) {
+          if (d.skipped) console.log(`  skip ${d.domain}: ${d.skipped}`);
+          else if (d.ok === false) console.log(`  error ${d.domain}: ${d.error}`);
+          else if (d.written.length || d.planned.length) {
+            console.log(`  ${d.domain}: written=${d.written.length} planned=${d.planned.length}${d.written.length ? ` → ${d.written.map((w) => `${w.file}(${w.action} ${w.pin || ""})`).join(", ")}` : ""}`);
+          }
+        }
+      }
+      process.exit(res.ok ? 0 : 1);
+    }
     if (!args.domain) {
-      console.error(`${cmd} 需要 --domain <id>`);
+      console.error(`${cmd} 需要 --domain <id>（verify/apply 可用 --all）`);
       process.exit(2);
     }
     if (cmd === "plan") {
@@ -94,7 +164,7 @@ function main() {
       else {
         console.log(`领域 ${args.domain}  pattern=${plan.pin ?? "未声明"}`);
         for (const it of plan.items) console.log(`  [${it.status}] ${it.id}: ${it.detail}`);
-        for (const a of plan.actions) console.log(`  action: ${a.action} ${a.file || ""} ${a.pin || ""}`);
+        for (const a of plan.actions) console.log(`  action: ${a.action} ${a.file || ""} ${a.from ? `${a.from}→${a.to || ""}` : a.pin || ""}`);
         for (const d of plan.decisions) console.log(`  decision: ${d}`);
       }
       process.exit(plan.ok ? 0 : 1);
@@ -111,11 +181,11 @@ function main() {
       }
       process.exit(report.ok ? 0 : 1);
     }
-    const res = applyDomainPattern({ root, domain: args.domain, write: Boolean(args.write) });
+    const res = applyDomainPattern({ root, domain: args.domain, write: Boolean(args.write), upgrade: Boolean(args.upgrade), migrate: Boolean(args.migrate) });
     if (args.json) console.log(JSON.stringify(res, null, 2));
     else {
-      console.log(`领域 ${args.domain} apply${res.write ? "（已写入）" : "（dry-run）"} ok=${res.ok}`);
-      for (const w of res.written) console.log(`  written: ${w.file} ← ${w.action} ${w.pin || ""}`);
+      console.log(`领域 ${args.domain} apply${res.write ? "（已写入）" : "（dry-run）"} ok=${res.ok}${args.upgrade ? " [upgrade]" : ""}${args.migrate ? " [migrate]" : ""}`);
+      for (const w of res.written) console.log(`  written: ${w.file} ← ${w.action} ${w.pin || ""}${w.version ? ` (blueprint v${w.version})` : ""}`);
       for (const p of res.planned) console.log(`  planned: ${p.action} ${p.file || ""} ${p.pin || ""}`);
       for (const d of res.decisions) console.log(`  decision: ${d}`);
     }
