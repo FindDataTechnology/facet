@@ -103,7 +103,7 @@ export function parseIngestArgs(argv) {
 }
 
 function defaultGit(args, { cwd, env = process.env } = {}) {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env });
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env, timeout: 180000, killSignal: "SIGKILL" });
   return {
     ok: r.status === 0 && !r.error,
     status: r.status ?? null,
@@ -113,6 +113,30 @@ function defaultGit(args, { cwd, env = process.env } = {}) {
 }
 
 const tailOf = (res, max = 600) => [res?.stderr, res?.stdout].filter(Boolean).join("\n").trim().slice(-max);
+
+async function pushHead({ git, ws, env, remote, branch, retries, delayMs, sleep, log }) {
+  let lastError = null;
+  const attempts = Math.max(1, Number(retries) || 1);
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const push = await git(["push", remote, `HEAD:refs/heads/${branch}`], { cwd: ws, env });
+    if (push?.ok) return { pushed: true, lastError: null };
+    lastError = tailOf(push) || `git push ${remote} ${branch} failed`;
+    log(`push attempt ${attempt}/${attempts} failed: ${lastError}`);
+    if (attempt < attempts) {
+      // Rebase our evidence commit onto whatever landed meanwhile, then retry.
+      const refetched = await git(["fetch", remote, branch], { cwd: ws, env });
+      if (refetched?.ok) {
+        const rebased = await git(["rebase", "FETCH_HEAD"], { cwd: ws, env });
+        if (!rebased?.ok) {
+          await git(["rebase", "--abort"], { cwd: ws, env });
+          log(`rebase onto ${remote}/${branch} failed: ${tailOf(rebased)}`);
+        }
+      }
+      await sleep(delayMs);
+    }
+  }
+  return { pushed: false, lastError };
+}
 
 /** One ingest cycle with injectable side effects (tests). */
 export async function runFrontendEvidenceIngestCycle({
@@ -134,6 +158,36 @@ export async function runFrontendEvidenceIngestCycle({
   pushRetryDelayMs = 2000,
 } = {}) {
   const ws = path.resolve(workspace);
+  // Fast-forward to the remote branch BEFORE ingest writes generated files so
+  // the merge runs on a clean worktree (a dirty tree turns a concurrent landing
+  // into a futile git-sync failure and leaves partial evidence behind).
+  let pushedPending = false;
+  if (!dryRun) {
+    const fetched = await git(["fetch", remote, branch], { cwd: ws, env });
+    if (!fetched?.ok) {
+      return { ok: false, stage: "git-fetch", workspace: ws, committed: false, pushed: false, error: tailOf(fetched) };
+    }
+    const synced = await git(["merge", "--ff-only", "FETCH_HEAD"], { cwd: ws, env });
+    if (!synced?.ok) {
+      // A prior cycle committed evidence but failed to push; replay that commit
+      // on the current tip instead of failing forever on a diverged branch.
+      const rebased = await git(["rebase", "FETCH_HEAD"], { cwd: ws, env });
+      if (!rebased?.ok) {
+        await git(["rebase", "--abort"], { cwd: ws, env });
+        return { ok: false, stage: "git-sync", workspace: ws, committed: false, pushed: false, error: tailOf(rebased) };
+      }
+    }
+    const aheadRes = await git(["rev-list", "--count", "FETCH_HEAD..HEAD"], { cwd: ws, env });
+    const ahead = aheadRes?.ok ? Number.parseInt(String(aheadRes.stdout ?? "").trim(), 10) || 0 : 0;
+    if (ahead > 0) {
+      log(`pushing ${ahead} pending evidence commit(s) from an earlier cycle`);
+      const pending = await pushHead({ git, ws, env, remote, branch, retries: pushRetries, delayMs: pushRetryDelayMs, sleep, log });
+      if (!pending.pushed) {
+        return { ok: false, stage: "git-push-pending", workspace: ws, committed: true, pushed: false, error: pending.lastError };
+      }
+      pushedPending = true;
+    }
+  }
   let res;
   try {
     res = await ingest({ workspace: ws, evidenceRoot, repo, runId, branch, dryRun, force, env, log });
@@ -149,7 +203,7 @@ export async function runFrontendEvidenceIngestCycle({
     };
   }
   if (!res?.ok) return { ok: false, stage: "ingest", workspace: ws, ...res };
-  if (res.skipped) return { ok: true, ingested: false, skipped: true, reason: res.reason, workspace: ws, checked: res.checked ?? 0 };
+  if (res.skipped) return { ok: true, ingested: false, skipped: true, reason: res.reason, workspace: ws, checked: res.checked ?? 0, ...(pushedPending ? { pushedPending: true } : {}) };
   if (res.dryRun) return { ...res, workspace: ws };
   if (!res.ingested) return { ...res, workspace: ws };
 
@@ -166,17 +220,6 @@ export async function runFrontendEvidenceIngestCycle({
     producedPaths,
   };
 
-  // Fast-forward to the remote branch before staging so the ingest commit sits
-  // on the current main tip (avoids routine non-fast-forward on a busy repo).
-  const fetched = await git(["fetch", remote, branch], { cwd: ws, env });
-  if (!fetched?.ok) {
-    return { ...base, ok: false, stage: "git-fetch", committed: false, pushed: false, error: tailOf(fetched) };
-  }
-  const synced = await git(["merge", "--ff-only", "FETCH_HEAD"], { cwd: ws, env });
-  if (!synced?.ok) {
-    return { ...base, ok: false, stage: "git-sync", committed: false, pushed: false, error: tailOf(synced) };
-  }
-
   const add = await git(["add", "--", ...producedPaths], { cwd: ws, env });
   if (!add?.ok) return { ...base, ok: false, stage: "git-add", committed: false, pushed: false, error: tailOf(add) };
   const diff = await git(["diff", "--cached", "--quiet", "--", ...producedPaths], { cwd: ws, env });
@@ -187,31 +230,8 @@ export async function runFrontendEvidenceIngestCycle({
   if (!commit?.ok) return { ...base, ok: false, stage: "git-commit", committed: false, pushed: false, error: tailOf(commit) };
   if (noPush) return { ...base, ok: true, committed: true, pushed: false, noPush: true, commitMessage };
 
-  let pushed = false;
-  let lastError = null;
-  const attempts = Math.max(1, Number(pushRetries) || 1);
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const push = await git(["push", remote, `HEAD:refs/heads/${branch}`], { cwd: ws, env });
-    if (push?.ok) {
-      pushed = true;
-      break;
-    }
-    lastError = tailOf(push) || `git push ${remote} ${branch} failed`;
-    log(`push attempt ${attempt}/${attempts} failed: ${lastError}`);
-    if (attempt < attempts) {
-      // Rebase our single evidence commit onto whatever landed meanwhile, then retry.
-      const refetched = await git(["fetch", remote, branch], { cwd: ws, env });
-      if (refetched?.ok) {
-        const rebased = await git(["rebase", "FETCH_HEAD"], { cwd: ws, env });
-        if (!rebased?.ok) {
-          await git(["rebase", "--abort"], { cwd: ws, env });
-          log(`rebase onto ${remote}/${branch} failed: ${tailOf(rebased)}`);
-        }
-      }
-      await sleep(pushRetryDelayMs);
-    }
-  }
-  if (!pushed) return { ...base, ok: false, stage: "git-push", committed: true, pushed: false, commitMessage, error: lastError };
+  const result = await pushHead({ git, ws, env, remote, branch, retries: pushRetries, delayMs: pushRetryDelayMs, sleep, log });
+  if (!result.pushed) return { ...base, ok: false, stage: "git-push", committed: true, pushed: false, commitMessage, error: result.lastError };
   return { ...base, ok: true, committed: true, pushed: true, commitMessage };
 }
 
