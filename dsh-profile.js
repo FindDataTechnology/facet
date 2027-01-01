@@ -54,7 +54,7 @@ import { repoRoot } from "./paths.js";
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), ".dsh");
 const MCP_CONFIG_PATH = resolve(process.env.MCP_CONFIG_PATH || "mcp.json");
 
-// Model gateway catalog (2026-09-30 refresh): every id
+// token.finddatatech.cloud gateway model catalog. 2026-09-30 refresh: every id
 // on GET /v1/models (33) was probed with a real 1-token chat completion — that
 // endpoint lists *recognized* ids, not *serving* ones, and the gateway's
 // account groups authorize only a subset. Kept here: the ids that served.
