@@ -112,6 +112,7 @@ import { boardSkillOps } from "../lib/board-ops.js";
 import { createAbilityCallStore } from "../lib/ability-call-store.js";
 import { createMemoryCloudAccessStore, createPgCloudAccessStore } from "../lib/ability-cloud-access-store.js";
 import { createAbilityWakeExecutor, createProcessWakeRunner } from "../lib/ability-wake-executor.js";
+import { createWorkerWakeRunner } from "../lib/ability-worker-runner.js";
 import { createDashboardAuthorizer } from "./dashboard-rbac.js";
 import { registerWorkbenchSpecRoutes } from "./workbench-spec-routes.js";
 import { registerConnectorDashboardRoutes } from "./connector-dashboard-routes.js";
@@ -617,9 +618,15 @@ const cloudAccessStore = rbacPool
 if (!rbacPool) console.warn("[ability-cloud-access] 未配置 PG：设备/授权/用量只在内存里，重启即丢");
 // 按需唤醒执行器：默认关（FACET_ABILITY_WAKE=1 才开）。开了也不是"常驻池"——
 // 槽位只在被调用时起，idle 到点由路由侧 sweep 真停；runner 可换 pod/沙箱而不改契约。
+// runner 二选一：给了 FACET_ABILITY_WORKER（worker 脚本路径）就用真可执行通道，
+// 否则退回只起进程的 runner——后者支持 wake 但不支持 invoke，/invoke 会明说 503 unsupported，
+// 不会假装执行过。
+const abilityWakeRunner = process.env.FACET_ABILITY_WORKER
+  ? createWorkerWakeRunner({ script: process.env.FACET_ABILITY_WORKER, spawn })
+  : createProcessWakeRunner({ spawn });
 const abilityWake = process.env.FACET_ABILITY_WAKE === "1"
   ? createAbilityWakeExecutor({
-      runner: createProcessWakeRunner({ spawn }),
+      runner: abilityWakeRunner,
       policy: {
         idleReleaseSeconds: Number(process.env.FACET_ABILITY_WAKE_IDLE_SEC || 120),
         warmHoldSeconds: Number(process.env.FACET_ABILITY_WAKE_WARM_SEC || 600),

@@ -28,6 +28,34 @@ function bodyOf(req) {
   return req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
 }
 
+/**
+ * 令牌来源：请求体优先 → `x-ability-token` → `Authorization: Bearer …`。
+ *
+ * 两条必须成立的事实：
+ *   · 本机用 `facet hosting` 落的是 header，所以 header 路径不能少；
+ *   · 平台身份本身也是 `Authorization: Bearer rbac1.…`（见 lib/rbac-identity.js）。这种三段
+ *     的 `rbac1.` 令牌**不是** ability 令牌，所以从 Authorization 里读到它时按"没带令牌"处理，
+ *     否则"带着平台身份来裁一次"会被报成 `ability_token_invalid`——客户第一次调用就失败。
+ *     要同时带两种凭据，ability 令牌走 `x-ability-token`；写进 body.token 的 rbac1 令牌仍按
+ *     令牌校验（fail-closed，不静默当成没带）。
+ */
+function tokenOf(req, body) {
+  const inline = typeof body.token === "string" ? body.token.trim() : "";
+  if (inline) return inline;
+  const dedicated = typeof req.headers?.["x-ability-token"] === "string" ? req.headers["x-ability-token"].trim() : "";
+  if (dedicated) return dedicated;
+  const header = typeof req.headers?.authorization === "string" ? req.headers.authorization.trim() : "";
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  if (!match) return null;
+  const value = match[1].trim();
+  return isPlatformIdentity(value) ? null : value;
+}
+
+/** 平台 RBAC 身份凭证（`rbac1.<payload>.<sig>`）不是 ability 令牌。 */
+function isPlatformIdentity(token) {
+  return typeof token === "string" && /^rbac1\./.test(token.trim());
+}
+
 function abilityOf(body) {
   const raw = body.ability && typeof body.ability === "object" ? body.ability : body;
   const id = String(raw.id ?? raw.abilityId ?? raw.ability_id ?? "").trim();
@@ -291,7 +319,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
       service: body.service ?? null,
       auth: body.auth,
       device,
-      token: body.token ?? null,
+      token: tokenOf(req, body),
       secret: tokenSecret,
       now: now(),
       grant,
@@ -329,7 +357,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
       service: body.service ?? null,
       auth: body.auth,
       device,
-      token: body.token ?? null,
+      token: tokenOf(req, body),
       secret: tokenSecret,
       now: now(),
       grant,
@@ -349,6 +377,87 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     }
     store.bumpUsage({ subject: ctx.subject, abilityId: ability.id, calls: 1, seconds: 0, at: now() });
     return res.json({ ok: true, allow: true, lease, swept, decision: { ...accessDecisionLine(decision), subject: ctx.subject } });
+  });
+
+  // ── 真调用：门 → 唤醒（或复用）→ 执行 → 续命 ─────────────────────────────
+  // 这是"云端 ability 能干活"的入口。顺序不能变：**门不过就不起进程、不执行任何东西**。
+  // 执行本身交给 executor 的 invoke（它拿到 runner 的 handle，handle 决定是真进程、pod 还是沙箱）。
+  app.post(`${BASE}/invoke`, async (req, res) => {
+    if (!wake) {
+      return res.status(503).json({ ok: false, error: "wake_unavailable", code: "ability_wake_unavailable", message: "云端唤醒执行器未配置" });
+    }
+    if (!tokenSecret) {
+      return res.status(503).json({ ok: false, error: "token_secret_missing", message: "FACET_ABILITY_TOKEN_SECRET 未配置：无法校验令牌" });
+    }
+    if (typeof wake.invoke !== "function") {
+      return res.status(503).json({ ok: false, error: "invoke_unsupported", code: "ability_invoke_unsupported", message: "执行器不支持调用（只支持唤醒）" });
+    }
+    const body = bodyOf(req);
+    const deviceId = String(body.deviceId ?? body.device_id ?? "").trim();
+    const sessionId = String(body.sessionId ?? body.session_id ?? "").trim();
+    const ability = abilityOf(body);
+    const tool = String(body.tool ?? "").trim();
+    const args = body.args === undefined ? null : body.args;
+    const ctx = await gate(req, res, "ability.cloud_access.invoke", `ability:${ability.id}`);
+    if (!ctx) return undefined;
+
+    const device = store.getDevice({ subject: ctx.subject, deviceId });
+    const grant = store.getGrant({ subject: ctx.subject, abilityId: ability.id });
+    const decision = decideAbilityAccess({
+      ability,
+      service: body.service ?? null,
+      auth: body.auth,
+      device,
+      token: tokenOf(req, body),
+      secret: tokenSecret,
+      now: now(),
+      grant,
+      usage: store.getUsage({ subject: ctx.subject, abilityId: ability.id }),
+      tool,
+    });
+    if (!decision.allow) {
+      return res.status(403).json({ ok: false, allow: false, code: decision.code, reason: decision.reason, decision: { ...accessDecisionLine(decision), subject: ctx.subject } });
+    }
+
+    const swept = typeof wake.sweep === "function" ? wake.sweep() : null;
+    const out = await wake.invoke({
+      sessionId: sessionId || `subject:${ctx.subject}`,
+      tool,
+      args,
+      ability: { id: ability.id, version: ability.version ?? null, digest: ability.digest ?? null },
+      timeoutMs: Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : null,
+    });
+    if (!out.ok) {
+      const status =
+        out.code === "ability_wake_capacity_exhausted"
+          ? 429
+          : out.code === "ability_invoke_timeout"
+            ? 504
+            : out.code === "ability_invoke_unsupported" || out.code === "ability_wake_failed" || out.code === "ability_worker_exited"
+              ? 503
+              : 500;
+      return res.status(status).json({
+        ok: false,
+        allow: true,
+        code: out.code,
+        error: out.error ?? null,
+        phase: out.phase ?? null,
+        lease: out.lease ?? null,
+        decision: { ...accessDecisionLine(decision), subject: ctx.subject },
+      });
+    }
+
+    store.bumpUsage({ subject: ctx.subject, abilityId: ability.id, calls: 1, seconds: Math.max(0, Math.round((out.durationMs ?? 0) / 1000)), at: now() });
+    return res.json({
+      ok: true,
+      allow: true,
+      executionId: `${ctx.subject}|${ability.id}@${ability.version ?? "-"}|${tool}|${sessionId || `subject:${ctx.subject}`}|${out.lease?.leaseId ?? "-"}`,
+      lease: out.lease,
+      durationMs: out.durationMs,
+      result: out.result ?? null,
+      swept,
+      decision: { ...accessDecisionLine(decision), subject: ctx.subject },
+    });
   });
 
   app.post(`${BASE}/wake/release`, async (req, res) => {
