@@ -15,6 +15,16 @@
   ],
   "visibility": "public",
   "category": "tool",
+  "abilityRefs": [
+    {
+      "id": "meeting",
+      "range": "^1.0.0"
+    },
+    {
+      "id": "chat",
+      "range": "^1.0.0"
+    }
+  ],
   "surfaces": [
     {
       "container": "nav",
