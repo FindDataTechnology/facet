@@ -3,7 +3,7 @@ import os from "node:os";
 import { defineConfig, devices } from "@playwright/test";
 import { E2E_FACET_PORT, E2E_PORT, baseURL, prepareTempStoreDirs } from "./e2e/helpers.js";
 
-// Live service testing: target the deployed k3s NodePort. The live project has
+// Live service testing: target the a deployed instance. The live project has
 // NO webServer - it connects to an already-running external URL. Read-only checks
 // (no chat history writes, no document uploads, no LLM tokens spent) except the
 // opt-in @live-smoke chat-turn gated behind LIVE_SMOKE=1.
@@ -66,7 +66,7 @@ export default defineConfig({
   },
   // fast: deterministic, no-LLM tests (default). smoke: the real chat-turn test
   // that makes one LLM call. `npm run test:e2e` runs fast; `test:e2e:smoke`
-  // runs both. live: read-only tests against the deployed k3s NodePort (no
+  // runs both. live: read-only tests against the a deployed instance (no
   // webServer, no temp store dirs).
   projects: [
     {
