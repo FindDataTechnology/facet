@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 // (createSession + turn) in THIS process — the CLI is the host, no platform
 // service in the path. Imported from the vendored tree; the published
 // dependency is declared in package.json (3.4).
-import { createSession } from "../../packages/facet-kernel/src/session.js";
+import { createSession, providerEnv } from "../../packages/facet-kernel/src/session.js";
 // facet-init-pack-factory 5.4: both chains are db-free now (the provider-doc
 // subset moved to lib/llm-provider-doc.js), so they can be static — the bundle
 // carries them and `facet init --factory` works from the published package.
@@ -41,7 +41,7 @@ import { createDshAdapterFactory, materializeDshProfile } from "../../packages/f
 // builtins only, no side effects): importing it costs nothing until a turn runs,
 // and dsh-only machines never spawn it.
 import { AcpHarnessAdapter } from "../../agent-runner/harness/acp.js";
-import { compileSandboxPolicy, filterSandboxEnv, buildSandboxSpawnSpec } from "../../lib/runtime-sandbox.js";
+import { compileSandboxPolicy, filterSandboxEnv, buildSandboxSpawnSpec, allowedDomainForUrl, allowedDomainsFromValue } from "../../lib/runtime-sandbox.js";
 import { LANE, LANE_LABEL, findCapability, selectLane } from "./mcp-auth-capability.js";
 import { loadBindings, upsertBinding, removeBinding, resolveBinding } from "./key-bindings.mjs";
 import { resolveHarness, loadHarnessConfig, saveHarnessConfig, knownHarnessNames, harnessConfigPath } from "./harness-config.mjs";
@@ -1331,6 +1331,50 @@ export const COMMANDS = [
     ],
     details: [
       "HTTP `POST /api/abilities` 仍要求 creators/platform/admin 组身份；本命令仅面向持有本地 PG 凭据的单机运维者，复用同一 ability-store 校验与不可变版本约束，不改变 HTTP RBAC，也不提供匿名 HTTP 写入。",
+    ],
+  },
+  {
+    name: "distribute",
+    summary: "pack.distribute：把一个 pack 生成可独立托管的静态分发页、各 Harness 的安装/人工步骤、分享文案与二维码",
+    usage: "  facet distribute <packDir|manifest.json> [--out <dir>] [--pack-id <id>] [--targets a,b,c] [--base-url <url>] [--public-url <url>] [--publish fd-pages [--slug <slug>] [--site-id <id>]] [--telemetry [--telemetry-endpoint <url>]] [--record] [--json] [--dry-run]",
+    usageLines: [
+      "  facet distribute <packDir|manifest.json> [--out <dir>] [--pack-id <id>] [--targets a,b,c]",
+      "                    [--base-url <url>] [--public-url <url>] [--publish fd-pages [--slug <slug>] [--site-id <id>]]",
+      "                    [--telemetry [--telemetry-endpoint <url>]] [--record] [--json] [--dry-run]",
+      "  facet distribute releases <list|record|show|revoke> [options]",
+    ],
+    flags: [
+      { flag: "<packDir|manifest.json>", desc: "本地 pack 目录（读 manifest.json / pack.json）或 manifest JSON 文件" },
+      { flag: "--out <dir>", desc: "输出目录（缺省 ./dist/<pack-slug>）" },
+      { flag: "--pack-id <id>", desc: "覆盖 pack id（manifest 不含 id 时建议提供）" },
+      { flag: "--targets <a,b,c>", desc: "分发目标；缺省 workbuddy,codex,claude-code,doubao,wechat,feishu；可选 fd-pages" },
+      { flag: "--base-url <url>", desc: "FACET 市场地址（缺省 https://facet.finddatatech.cloud）" },
+      { flag: "--public-url <url>", desc: "分发页发布后的 HTTPS 链接；提供后生成二维码与分享链接" },
+      { flag: "--publish fd-pages", desc: "调用 fd-pages 管理 API 真实发布：preflight → publish/复用站点 → 回填公网 URL 重建二维码 → version upload" },
+      { flag: "--slug <slug> / --site-id <id> / --ttl-hours <h>", desc: "publish：fd-pages 分享 slug、复用已有 siteId、新分享有效期（小时）" },
+      { flag: "--fd-pages-cli <path>", desc: "publish：fd-pages CLI 路径（也可用 FD_PAGES_CLI；凭据读 FD_PAGES_URL / PAGES_API_TOKEN）" },
+      { flag: "--telemetry / --telemetry-endpoint <url>", desc: "publish fd-pages：为发布页启用无 Cookie 访问统计（view/qr_click/copy_command），可覆盖上报端点" },
+      { flag: "--record / --tenant <id> / --actor <name>", desc: "发布后写入 FACET PostgreSQL 发布台账（仅 published 目标可入账；记录平台分享 expiresAt）" },
+      { flag: "releases <list|record|show|revoke> [--platform]", desc: "发布台账管理：列表、登记 release.json、查看详情（含 eventStats）、撤回登记；revoke 加 --platform 会调用 fd-pages revoke 真实撤回分享后再入账" },
+      { flag: "--now <iso>", desc: "固定生成时间（测试/可复现构建）" },
+      { flag: "--json", desc: "结构化输出（单行 JSON）" },
+      { flag: "--dry-run", desc: "只生成计划、不写盘" },
+    ],
+    subcommands: ["releases list", "releases record <release.json>", "releases show <releaseId>", "releases revoke <releaseId> [--reason <text>] [--platform]"],
+    exitCodes: {"0":"成功（生成文件、台账操作或 dry-run 计划）","1":"参数/读取/构建/发布/台账失败（结构化错误落 stderr 或 JSON）","2":"未知参数"},
+    examples: [
+      'facet distribute ./packs/my-pack --out ./dist/my-pack --pack-id <packId> --public-url https://example.com/p/my-pack --json',
+      'facet distribute ./packs/my-pack --publish fd-pages --telemetry --record --json',
+      'facet distribute releases list --json',
+      'facet distribute releases record ./dist/my-pack/release.json --json',
+      'facet distribute releases revoke <releaseId> --reason "下线" --platform --json',
+    ],
+    details: [
+      "pack.distribute 是全局 Ability（abilities/pack-distribute/pack.distribute.json）；输出 schema 为 pack-distribution-plan/1，包含 release.json、index.html、share-copy.md、targets/<target>.md 与可选 qr.svg。",
+      "安装类目标复用现有 facet install（WorkBuddy / Codex / Claude Code）；静态托管走 fd-pages。没有稳定公开 API 的平台只生成导入包与人工步骤，不模拟点击、不保存凭据，也不把未真实发起的发布记成 published。",
+      "发布台账（pack_distribution_releases）只接受 status=published 且带真实 publicUrl 的目标；revoke 默认只登记台账撤回（platformRevoked=false），加 --platform 或 HTTP body platform:true 才会调用 fd-pages revoke 真实撤回分享后再登记台账（platformRevoked=true）。人侧台账管理面在 /pack-distributions，展示分享有效期/过期提示、访问统计，并可勾选真实撤回。",
+      "访问统计默认关闭；加 --telemetry 后在发布页嵌入无 Cookie 内联 beacon，只上报 view/qr_click/copy_command 到 POST /api/pack-distribute/events（按 IP+siteId 限流、按 siteId+shareId 归因到最新发布记录），不采集身份信息；台账详情返回 eventStats。",
+      "生成的 index.html 自包含样式与脚本，不依赖 FACET 服务；manifest 的 dashboards[].files 会原样落到 dashboard/<id>/ 以便整目录托管。",
     ],
   },
   {
@@ -8521,6 +8565,12 @@ export async function openAcpSession({ work, credential, model: requestedModel =
     ...(claudeExecutable ? { CLAUDE_CODE_EXECUTABLE: claudeExecutable } : {}),
     NO_COLOR: "1",
   };
+  const sessionProvider = { api: "anthropic", baseUrl: credential.baseUrl, apiKey: credential.apiKey, model: model || "agent-default" };
+  // The kernel merges providerEnv(sessionProvider) into spawnSpec.env AFTER
+  // openAcpSession returns. On Windows srt seals the sandbox child's env and
+  // our launcher payload is built here, so bind the same provider env vars
+  // into the filtered env now; createSession then lays the same values on top.
+  const providerBindings = providerEnv(sessionProvider);
   let spawnCommand = agent.command;
   let spawnArgs = agent.args;
   let spawnEnv = { ...process.env, ...explicitEnv };
@@ -8547,15 +8597,64 @@ export async function openAcpSession({ work, credential, model: requestedModel =
       ...(effectiveSandbox.workspaceRoot ? { workspaceRoot: effectiveSandbox.workspaceRoot } : {}),
     };
     const requireOsSandbox = effectiveSandbox.requireOsSandbox === true || process.env.FACET_SANDBOX_REQUIRE === "1";
+    // srt's allowlist proxy needs every host the agent legitimately talks to:
+    // the provider/credential base URL (work cards always carry one), base URLs
+    // the harness puts in its own env, plus any explicit declaration. Agent-login
+    // sessions have no URL (`baseUrl: "agent"` or empty) and call well-known
+    // model providers directly, so seed those well-known hosts rather than
+    // silently breaking interactive chat.
+    const sandboxAllowedDomains = new Set();
+    const addDomainSeed = (raw) => {
+      if (raw === undefined || raw === null) return;
+      const s = String(raw).trim();
+      if (!s) return;
+      const parsed = allowedDomainForUrl(s);
+      if (parsed) sandboxAllowedDomains.add(parsed);
+      else if (/^[a-z0-9.*_-]+:\d+$/i.test(s)) sandboxAllowedDomains.add(s.toLowerCase());
+    };
+    for (const d of Array.isArray(effectiveSandbox.allowedDomains) ? effectiveSandbox.allowedDomains : []) addDomainSeed(d);
+    for (const d of Array.isArray(effectiveSandbox.networkAllowlist) ? effectiveSandbox.networkAllowlist : []) addDomainSeed(d);
+    for (const d of allowedDomainsFromValue(credential?.baseUrl)) sandboxAllowedDomains.add(d);
+    for (const [k, v] of Object.entries(explicitEnv)) {
+      if (/(BASE_URL|BASE_URI|API_BASE|ENDPOINT|ENDPOINTS|_HOST)$/i.test(k)) {
+        for (const d of allowedDomainsFromValue(v)) sandboxAllowedDomains.add(d);
+      }
+    }
+    for (const raw of String(process.env.FACET_SANDBOX_ALLOWED_DOMAINS ?? "").split(",")) addDomainSeed(raw);
+    if (!allowedDomainForUrl(credential?.baseUrl)) {
+      for (const d of [
+        "api.anthropic.com:443",
+        "console.anthropic.com:443",
+        "api.openai.com:443",
+        "auth.openai.com:443",
+        "chatgpt.com:443",
+        "generativelanguage.googleapis.com:443",
+        "openrouter.ai:443",
+        "ark.cn-beijing.volces.com:443",
+        "api.deepseek.com:443",
+        "api.moonshot.cn:443",
+      ]) sandboxAllowedDomains.add(d);
+    }
+    const srtOptions = {
+      ...(effectiveSandbox.srtCliPath ? { srtCliPath: effectiveSandbox.srtCliPath } : {}),
+      ...(effectiveSandbox.srtNodePath ? { srtNodePath: effectiveSandbox.srtNodePath } : {}),
+      ...((effectiveSandbox.enableWeakerNestedSandbox ?? process.env.FACET_SANDBOX_WEAKER_NESTED === "1")
+        ? { enableWeakerNestedSandbox: true }
+        : {}),
+      allowedDomains: [...sandboxAllowedDomains],
+    };
     const policy = compileSandboxPolicy(boundary, {
       cwd: work,
       home: effectiveSandbox.home ?? homedir(),
       platform: effectiveSandbox.platform ?? process.platform,
-      sandboxExecPath: effectiveSandbox.sandboxExecPath ?? "/usr/bin/sandbox-exec",
+      ...srtOptions,
       allowOsSandbox: effectiveSandbox.allowOsSandbox !== false,
       requireOsSandbox,
     });
-    const filtered = filterSandboxEnv(process.env, { explicitEnv, policy });
+    const filtered = filterSandboxEnv(process.env, {
+      explicitEnv: { ...explicitEnv, ...providerBindings },
+      policy,
+    });
     const wrapped = buildSandboxSpawnSpec({
       command: agent.command,
       args: agent.args ?? [],
@@ -8564,7 +8663,7 @@ export async function openAcpSession({ work, credential, model: requestedModel =
       boundary,
       home: effectiveSandbox.home ?? homedir(),
       platform: effectiveSandbox.platform ?? process.platform,
-      sandboxExecPath: effectiveSandbox.sandboxExecPath ?? "/usr/bin/sandbox-exec",
+      ...srtOptions,
       allowOsSandbox: effectiveSandbox.allowOsSandbox !== false,
       requireOsSandbox,
     });
@@ -8595,7 +8694,7 @@ export async function openAcpSession({ work, credential, model: requestedModel =
       ...(systemPrompt ? { acpSystemPrompt: systemPrompt } : {}),
       ...(Array.isArray(mcpServers) && mcpServers.length > 0 ? { acpMcpServers: mcpServers } : {}),
     },
-    provider: { api: "anthropic", baseUrl: credential.baseUrl, apiKey: credential.apiKey, model: model || "agent-default" },
+    provider: sessionProvider,
     sessionId: usedSessionId,
   });
   return { session, agent, sessionId: usedSessionId, ...(sandboxEnforcement ? { sandboxEnforcement } : {}) };
@@ -10517,6 +10616,14 @@ if (isMain) {
     if (rawArgs[0] === "ability") {
       const { abilityMain } = await import("./ability-commands.mjs");
       const code = await abilityMain(rawArgs.slice(1));
+      await exitAfterFlush(code);
+    }
+    // `facet distribute <packDir|manifest.json> [--out <dir>] [--public-url <url>]`
+    // — pack.distribute 的统一分发入口：只读 manifest，生成静态分发页、各 harness
+    // 安装/人工步骤、分享文案与二维码；不调用平台私有接口、不写核心数据。
+    if (rawArgs[0] === "distribute") {
+      const { distributeMain } = await import("./distribute-commands.mjs");
+      const code = await distributeMain(rawArgs.slice(1));
       await exitAfterFlush(code);
     }
     // `facet adm <dataset build|mode>` — ADM (Ability Decision Model) 命令面：
