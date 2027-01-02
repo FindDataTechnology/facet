@@ -2581,10 +2581,44 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
     };
     const useGlobalSlotPool = Boolean(sprint.workstreamId || sprint.globalSlotPool || env.TIDE_GLOBAL_SLOT_POOL === "1");
     const globalSlotLimit = Math.max(1, Math.floor(Number(env.TIDE_SLOT_TARGET || sprint.slotPoolLimit || resolveSlotTarget(env)) || resolveSlotTarget(env)));
+    // `queue` 只是 run 启动时的一次性快照（`packets.slice()`）。中途被
+    // systemic requeue 的包在 record 里回到 `queued`，但不会自己回到 queue：
+    // 旧实现里 worker 直接 `continue` 取下一个，queue 一旦取空所有 worker 就
+    // `return`，剩下几十个 queued/interrupted 包没人派发，整轮 run 只能等最后
+    // 一个还活着的 session 跑满 60 分钟预算才结束（2027-01-02 实测：22 queued
+    // + 10 interrupted 闲置 1 小时，只剩 pkt-034 一个 worker 在等）。
+    // 这里在 queue 取空时回扫 record 里仍可跑的包，并给单个包加 in-run 重试
+    // 上限，避免一个有问题的包把池子转成空转。
+    const inRunRetryMax = Math.max(0, Number(env.FACET_SPRINT_IN_RUN_PACKET_RETRIES ?? 2) || 0);
+    const inRunRetryCount = new Map();
+    const benched = new Set();
+    const inFlight = new Set();
+    const nextPacket = () => {
+      for (;;) {
+        const queued = queue.shift();
+        if (queued) {
+          if (benched.has(queued.id)) continue;
+          inFlight.add(queued.id);
+          return queued;
+        }
+        const rescan = sprint.packets.filter((p) => (p.status === "queued" || p.status === "interrupted") && shouldRunPacket(p) && !inFlight.has(p.id) && !benched.has(p.id));
+        if (!rescan.length) return null;
+        for (const p of rescan) queue.push(p);
+      }
+    };
+    // 把刚被 requeue 回 queued 的包放回队列；同一包 in-run 重试超过上限就搁置
+    // （benched）留到下一轮 run，避免一个有问题的包把 18 个槽位转成空转。
+    const scheduleInRunRetry = (packet) => {
+      const tries = (inRunRetryCount.get(packet.id) || 0) + 1;
+      inRunRetryCount.set(packet.id, tries);
+      if (tries <= inRunRetryMax) { queue.push(packet); return true; }
+      benched.add(packet.id);
+      return false;
+    };
     const worker = async () => {
       for (;;) {
         if (lowDisk || systemicPause) return;
-        const packet = queue.shift();
+        const packet = nextPacket();
         if (!packet) return;
         let worktreeReady = true;
         for (;;) {
@@ -2611,7 +2645,7 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
             break;
           }
         }
-        if (!worktreeReady) continue;
+        if (!worktreeReady) { inFlight.delete(packet.id); continue; }
         let globalSlotLease = null;
         if (useGlobalSlotPool) {
           globalSlotLease = await acquireGlobalSlot({
@@ -2664,20 +2698,35 @@ if (preserveIds.has(p.id) || isStagedIncompletePacket(p, runMethod)) { keep.add(
             persist();
           }
           results.push(summarizeDone(done));
+          inFlight.delete(packet.id);
           if (systemicPause) return;
+          // 系统性失败（session/new 起不来等）的包已由 requeueSystemic 在 record
+          // 里回到 queued —— 必须放回 queue 才有下一次机会，否则就是本轮卡死的
+          // 那个洞。同一包 in-run 重试超过上限就搁置（benched），防止空转。
+          scheduleInRunRetry(packet);
           continue;
         }
         if (autoIntegrate && done.status === "awaiting_integration") {
           await autoIntegratePacket(done);
           results.push(summarizeDone(done, { integration: done.status }));
+          inFlight.delete(packet.id);
           continue;
         }
         if (done.status === "interrupted" && requeueInterruptedInRun(done)) {
           results.push(summarizeDone(done));
+          inFlight.delete(packet.id);
           queue.push(done);
           continue;
         }
         results.push(summarizeDone(done));
+        inFlight.delete(packet.id);
+        if (done.status === "queued") {
+          // 其余回到 queued 的（transient requeue）同样要回队列重试（有上限）。
+          scheduleInRunRetry(done);
+        } else if (done.status === "interrupted") {
+          // 中断但不再 in-run 重试的包：本轮不再回扫，留给下一轮 run。
+          benched.add(packet.id);
+        }
       }
     };
     sprint.status = "running";

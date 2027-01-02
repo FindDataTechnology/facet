@@ -57,7 +57,7 @@ test("ownerOfFromEnv: absent env is the identity mapping", () => {
   delete process.env.MARKET_OFFICIAL_AUTHOR_ALIASES;
   try {
     const ownerOf = ownerOfFromEnv();
-    assert.equal(ownerOf(" Mixed@Case.Z "), "mixed@case.z");
+    assert.equal(ownerOf(" Mixed@Case.Z "), " Mixed@Case.Z ");
     assert.equal(ownerOf(undefined), "");
   } finally {
     if (saved[0] !== undefined) process.env.MARKET_OFFICIAL_AUTHOR = saved[0];

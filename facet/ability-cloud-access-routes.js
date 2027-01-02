@@ -23,8 +23,10 @@ import { mintAbilityToken, summarizeAbilityToken } from "../lib/ability-access-t
 import { subjectOf } from "./ability-call-routes.js";
 import { buildCloudCatalog } from "../lib/ability-cloud-catalog.js";
 import { buildAbilityCloudSelf } from "../lib/ability-cloud-self.js";
+import { ABILITY_ACTIONS, listAbilityActions, resolveAbilityAction } from "../lib/ability-actions.js";
 
 const BASE = "/api/abilities/cloud-access";
+
 
 function bodyOf(req) {
   return req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
@@ -93,6 +95,20 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     // 把已解析的主体挂到 req 上：下游靠它区分"Authorization 里这枚 Bearer 是平台身份"还是
     // "是 ability 令牌"。gate 是唯一解析点，不重复解析身份。
     req.user = user;
+    // 动作与资源必须先自洽：动作在 ability-actions/1 表里、资源落在它的资源族内。
+    // 不通过按**我方契约错误**处理（500），不是 403——否则客户会以为是自己没权限。
+    const spec = resolveAbilityAction(action, resource);
+    if (!spec.ok) {
+      res.status(500).json({
+        ok: false,
+        error: "action_contract_violation",
+        code: spec.code,
+        action: spec.action ?? action,
+        resource: spec.resource ?? resource ?? null,
+        message: spec.reason ?? "动作与资源不自洽（实现契约错误，不是权限问题）",
+      });
+      return null;
+    }
     if (!authorizer) return { subject, user };
     const verdict = await authorizer.authorize({ req, resolveUser, action, resource, audit: true });
     if (!verdict.allowed) {
@@ -112,7 +128,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
 
   // ── 目录：云端有哪些能力真的能承担（客户在本机先"看见"，再决定调不调）────────
   app.get(`${BASE}/catalog`, async (req, res) => {
-    const ctx = await gate(req, res, "ability.cloud_access.catalog", "ability-catalog:*");
+    const ctx = await gate(req, res, ABILITY_ACTIONS.catalog, "ability-catalog:*");
     if (!ctx) return undefined;
     let hosted = [];
     if (typeof listHosted === "function") {
@@ -120,6 +136,14 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     }
     const catalog = buildCloudCatalog({ abilities: hosted, now: now(), hostProfileId: hostProfileId ?? null });
     return res.json({ ok: true, catalog });
+  });
+
+  // ── 动作表：客户端与策略工具据此对齐，不用去读路由代码猜字符串 ──────────────
+  app.get(`${BASE}/actions`, async (req, res) => {
+    const ctx = await gate(req, res, ABILITY_ACTIONS.actions, "ability-actions:*");
+    if (!ctx) return undefined;
+    res.setHeader("cache-control", "no-cache");
+    return res.json({ ok: true, ...listAbilityActions() });
   });
 
   // ── 设备 ──────────────────────────────────────────────────────────────────
@@ -130,7 +154,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     const body = bodyOf(req);
     const deviceId = String(body.deviceId ?? body.device_id ?? "").trim();
     if (!deviceId) return res.status(400).json({ ok: false, error: "device_id_required" });
-    const ctx = await gate(req, res, "ability.cloud_access.pair", `device:${deviceId}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.pair, `device:${deviceId}`);
     if (!ctx) return undefined;
     const issued = createDeviceChallenge({ deviceId, now: now(), ttlSec: body.ttlSec ?? 120 });
     if (!issued.ok) return res.status(400).json({ ok: false, error: issued.code });
@@ -142,7 +166,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     const body = bodyOf(req);
     const deviceId = String(body.deviceId ?? body.device_id ?? "").trim();
     if (!deviceId) return res.status(400).json({ ok: false, error: "device_id_required" });
-    const ctx = await gate(req, res, "ability.cloud_access.pair", `device:${deviceId}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.pair, `device:${deviceId}`);
     if (!ctx) return undefined;
 
     const nonce = String(body.nonce ?? "").trim();
@@ -161,7 +185,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
   });
 
   app.get(`${BASE}/devices`, async (req, res) => {
-    const ctx = await gate(req, res, "ability.cloud_access.list_devices", "device:*");
+    const ctx = await gate(req, res, ABILITY_ACTIONS.list_devices, "device:*");
     if (!ctx) return undefined;
     const devices = store.listDevices({ subject: ctx.subject }).map((d) => ({
       deviceId: d.deviceId,
@@ -177,7 +201,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     const body = bodyOf(req);
     const deviceId = String(body.deviceId ?? body.device_id ?? "").trim();
     if (!deviceId) return res.status(400).json({ ok: false, error: "device_id_required" });
-    const ctx = await gate(req, res, "ability.cloud_access.revoke", `device:${deviceId}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.revoke, `device:${deviceId}`);
     if (!ctx) return undefined;
     const device = store.revokeDevice({ subject: ctx.subject, deviceId, at: now() });
     if (!device) return res.status(404).json({ ok: false, error: "device_not_found" });
@@ -192,7 +216,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     const body = bodyOf(req);
     const deviceId = String(body.deviceId ?? body.device_id ?? "").trim();
     const ability = abilityOf(body);
-    const ctx = await gate(req, res, "ability.cloud_access.mint", `ability:${ability.id}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.mint, `ability:${ability.id}`);
     if (!ctx) return undefined;
 
     const device = store.getDevice({ subject: ctx.subject, deviceId });
@@ -266,7 +290,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
 
   app.put(`${BASE}/grants`, async (req, res) => {
     const body = bodyOf(req);
-    const ctx = await gate(req, res, "ability.cloud_access.grant", `ability:${String(body.abilityId ?? body.ability_id ?? body.id ?? "")}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.grant, `ability:${String(body.abilityId ?? body.ability_id ?? body.id ?? "")}`);
     if (!ctx) return undefined;
     const { errors, grant } = grantShape(body);
     if (errors.length > 0) return res.status(400).json({ ok: false, error: "grant_invalid", errors });
@@ -278,7 +302,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
   });
 
   app.get(`${BASE}/grants`, async (req, res) => {
-    const ctx = await gate(req, res, "ability.cloud_access.list_grants", "ability-grant:*");
+    const ctx = await gate(req, res, ABILITY_ACTIONS.list_grants, "ability-grant:*");
     if (!ctx) return undefined;
     const grants = await Promise.resolve(store.listGrants({ subject: ctx.subject }));
     // 授权里没有凭据，只有形状；原样回给客户端是为了让它自己算"这次能不能发得出令牌"。
@@ -288,7 +312,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
   app.delete(`${BASE}/grants`, async (req, res) => {
     const body = bodyOf(req);
     const abilityId = String(body.abilityId ?? body.ability_id ?? "").trim();
-    const ctx = await gate(req, res, "ability.cloud_access.revoke_grant", `ability:${abilityId}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.revoke_grant, `ability:${abilityId}`);
     if (!ctx) return undefined;
     if (!abilityId) return res.status(400).json({ ok: false, error: "grant_invalid", errors: ["abilityId 必填"] });
     const removed = store.revokeGrant({ subject: ctx.subject, abilityId });
@@ -299,7 +323,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
   // ── 计量：采样写入 + 只读复算报表（只做数据，不做价目）──────────────────
   app.post(`${BASE}/metering/samples`, async (req, res) => {
     const body = bodyOf(req);
-    const ctx = await gate(req, res, "ability.cloud_access.decide", `ability:${String(body.abilityId ?? body.ability_id ?? "")}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.decide, `ability:${String(body.abilityId ?? body.ability_id ?? "")}`);
     if (!ctx) return undefined;
     // subject 强制取自已认证身份：样本不能替别人记账。
     const normalized = normalizeMeteringSample({ ...body, subject: ctx.subject });
@@ -317,7 +341,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
   });
 
   app.get(`${BASE}/metering/report`, async (req, res) => {
-    const ctx = await gate(req, res, "read", "ability-metering:*");
+    const ctx = await gate(req, res, ABILITY_ACTIONS.metering, "ability-metering:*");
     if (!ctx) return undefined;
     const samples = await Promise.resolve(store.listMeteringSamples({ subject: ctx.subject }));
     const report = recomputeUsage(samples);
@@ -328,7 +352,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
   // 这是客户侧第一次能自己回答"我这套云端能力现在什么状态"，不必找我方运维。
   // 只读本主体的行（subject 强制取自已认证身份），不跨租户聚合。
   app.get(`${BASE}/self`, async (req, res) => {
-    const ctx = await gate(req, res, "read", "ability-cloud-access:self");
+    const ctx = await gate(req, res, ABILITY_ACTIONS.self, "ability-cloud-access:self");
     if (!ctx) return undefined;
     const devices = (await Promise.resolve(store.listDevices?.({ subject: ctx.subject }))) ?? [];
     const grants = (await Promise.resolve(store.listGrants({ subject: ctx.subject }))) ?? [];
@@ -360,7 +384,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     const deviceId = String(body.deviceId ?? body.device_id ?? "").trim();
     const ability = abilityOf(body);
     const tool = body.tool === undefined ? undefined : String(body.tool);
-    const ctx = await gate(req, res, "ability.cloud_access.decide", `ability:${ability.id}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.decide, `ability:${ability.id}`);
     if (!ctx) return undefined;
 
     const device = store.getDevice({ subject: ctx.subject, deviceId });
@@ -398,7 +422,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     const deviceId = String(body.deviceId ?? body.device_id ?? "").trim();
     const sessionId = String(body.sessionId ?? body.session_id ?? "").trim();
     const ability = abilityOf(body);
-    const ctx = await gate(req, res, "ability.cloud_access.wake", `ability:${ability.id}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.wake, `ability:${ability.id}`);
     if (!ctx) return undefined;
 
     const device = store.getDevice({ subject: ctx.subject, deviceId });
@@ -449,7 +473,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     const ability = abilityOf(body);
     const tool = String(body.tool ?? "").trim();
     const args = body.args === undefined ? null : body.args;
-    const ctx = await gate(req, res, "ability.cloud_access.invoke", `ability:${ability.id}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.invoke, `ability:${ability.id}`);
     if (!ctx) return undefined;
 
     const device = store.getDevice({ subject: ctx.subject, deviceId });
@@ -517,7 +541,7 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     }
     const body = bodyOf(req);
     const sessionId = String(body.sessionId ?? body.session_id ?? "").trim();
-    const ctx = await gate(req, res, "ability.cloud_access.release_wake", `ability:${body.abilityId ?? body.ability_id ?? "*"}`);
+    const ctx = await gate(req, res, ABILITY_ACTIONS.release_wake, `ability:${body.abilityId ?? body.ability_id ?? "*"}`);
     if (!ctx) return undefined;
     const out = wake.release({ sessionId, reason: "client_release" });
     if (!out.ok) return res.status(404).json({ ok: false, code: out.code });

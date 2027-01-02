@@ -14,7 +14,7 @@ metadata:
 
 ## 第 0 步：入口自检
 
-先确认 CLI 与配置可用（只读）：`facet governance --help >/dev/null 2>&1 || which facet`；再 `facet governance modes` 与 `facet governance validate --dir config/governance`。CLI 不可用时退回 `npx --yes @finddatatechnology/facet governance ...`（降级见 facet-onboard）。
+先跑 `facet doctor` 确认 CLI 与环境可用（只读），再 `facet governance modes` 与 `facet governance validate --dir config/governance`。CLI 不可用时退回 `npx --yes @finddatatechnology/facet governance ...`（降级见 facet-onboard）。
 
 ## 何时使用
 

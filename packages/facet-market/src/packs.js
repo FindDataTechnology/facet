@@ -136,15 +136,15 @@ function projectManifestForDetail(manifest) {
 // pre-change contract stays byte-identical for every existing mount and test.
 export function ownerOfFromEnv() {
   const canonical = String(process.env.MARKET_OFFICIAL_AUTHOR ?? "").trim().toLowerCase();
-  if (!canonical) return (email) => String(email ?? "").trim().toLowerCase();
+  if (!canonical) return (email) => String(email ?? "");
   const aliases = new Set(
     [canonical, ...String(process.env.MARKET_OFFICIAL_AUTHOR_ALIASES ?? "").split(",")]
       .map((entry) => String(entry).trim().toLowerCase())
       .filter(Boolean),
   );
   return (email) => {
-    const value = String(email ?? "").trim().toLowerCase();
-    return aliases.has(value) ? canonical : value;
+    const raw = String(email ?? "");
+    return aliases.has(raw.trim().toLowerCase()) ? canonical : raw;
   };
 }
 

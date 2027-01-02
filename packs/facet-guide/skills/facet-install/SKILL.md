@@ -5,7 +5,7 @@ allowed-tools: Bash(facet:*)
 license: MIT
 metadata:
   author: finddata
-  version: "1.13.0"
+  version: "1.14.0"
 ---
 
 # 装一个千面功能集（facet-install）

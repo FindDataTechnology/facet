@@ -5,7 +5,7 @@ allowed-tools: Bash(facet:*)
 license: MIT
 metadata:
   author: finddata
-  version: "1.13.0"
+  version: "1.14.0"
 ---
 
 # 不打开看板用 Facet Core（facet-core）
