@@ -9477,10 +9477,11 @@ async function chatRun(opts) {
   } else {
     chatTaskPlanSummary = { skipped: "no_work_store" };
   }
+  const captureSessionKey = acp ? (wantSession || acpSessionId || null) : null;
   const captureChatTaskPlan = (promptText) => {
     if (!chatTaskPlanStore || !String(promptText ?? "").trim()) return chatTaskPlanSummary;
     try {
-      const taskId = process.env.TIDE_TASK_ID || `chat:${randomUUID()}`;
+      const taskId = process.env.TIDE_TASK_ID || `chat:${captureSessionKey || randomUUID()}`;
       const recorded = recordChatTaskPlanEvent({
         store: chatTaskPlanStore,
         taskId,
@@ -9488,7 +9489,7 @@ async function chatRun(opts) {
         pack: packForTurn,
         agentId: capability?.agent?.id ?? opts.agent ?? null,
         env: process.env,
-        splitGroup: process.env.TIDE_TASK_ID ? null : `chat:${taskId}`,
+        splitGroup: process.env.TIDE_TASK_ID ? null : `task:${taskId}`,
       });
       chatTaskPlanSummary = recorded.summary ?? { skipped: recorded.skipped ?? "unknown" };
       if (recorded.error) chatTaskPlanSummary.error = recorded.error;

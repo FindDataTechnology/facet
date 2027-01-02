@@ -2861,11 +2861,40 @@ export function createWorkEngine({
       task.leaseExpiresAt = lease.lease.expiresAt;
       patch(task, "leased", { updatedAt: nowMs });
       patch(task, "working", { updatedAt: nowMs });
+      // 长任务续租（2027-01-02 多机并行演练的实证）：`taskTtlMs` 默认 5 分钟，而
+      // 一次 harness 会话常见 10–20 分钟。执行期间不续租的话，租约一到点，**别的
+      // 节点**下一次 tick 的 recoverStaleWorking 就会把这张还在跑的卡判成
+      // `worker_lost: lease expired` 收掉——机器越多越必现（单机因为 tick 被同一
+      // 进程串行挡住才看不出来）。所以执行期间按 ttl/3 续租，并把续出来的过期时间
+      // 写回任务行（recover 扫的是行上的 leaseExpiresAt，不是租约表）。
+      let leaseKeeper = null;
+      const taskTtlForRenew = Number.isFinite(taskTtlMs) && taskTtlMs > 0 ? taskTtlMs : 300_000;
+      if (typeof setInterval === "function") {
+        const renewEveryMs = Math.max(300, Math.floor(taskTtlForRenew / 3));
+        leaseKeeper = setInterval(() => {
+          try {
+            const at = Date.now();
+            const renewed = store.renewLease({ kind: "task", key: leaseKey, holder, ttlMs: taskTtlForRenew, now: at });
+            if (!renewed || renewed.ok !== true) return;
+            const fresh = store.getTask(task.id);
+            if (!fresh || fresh.leaseHolder !== holder || fresh.state !== "working") return;
+            fresh.leaseExpiresAt = iso(at + taskTtlForRenew);
+            fresh.updatedAt = at;
+            store.putTask(fresh);
+            task = fresh;
+          } catch {
+            /* 续租失败不打断执行：到点仍由 recover 收，语义不变 */
+          }
+        }, renewEveryMs);
+        if (typeof leaseKeeper.unref === "function") leaseKeeper.unref();
+      }
       let draft;
       try {
         draft = await executor.execute(task, lease.lease);
       } catch (err) {
         draft = { success: false, output: "", facts: {}, error: err?.message || String(err) };
+      } finally {
+        if (leaseKeeper) clearInterval(leaseKeeper);
       }
       const draftObj = isObject(draft) ? draft : { success: false, output: "" };
       // A host executor may hand the work to its own turn runner and settle

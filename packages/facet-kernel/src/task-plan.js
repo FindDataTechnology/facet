@@ -107,6 +107,7 @@ export function buildTaskPlanEvent({
   candidates = null,
   decision = null,
   generationSource = "rule",
+  catalogMeta = null,
 } = {}) {
   if (!isNonEmptyString(taskId)) throw Object.assign(new Error("taskId is required"), { code: "INVALID_TASK_PLAN_INPUT" });
   if (!isPlainObject(capabilitySet)) throw Object.assign(new Error("capabilitySet is required"), { code: "INVALID_TASK_PLAN_INPUT" });
@@ -142,6 +143,10 @@ export function buildTaskPlanEvent({
     ? registry.atomCount
     : (Array.isArray(registry?.atoms) ? registry.atoms.length : 0);
   const planHashForId = selected?.plan_hash ?? sha256("no-plan");
+  const captureMeta = isPlainObject(catalogMeta) ? {
+    ...(isNonEmptyString(catalogMeta.candidate_source) ? { candidate_source: catalogMeta.candidate_source } : {}),
+    ...(isNonEmptyString(catalogMeta.capture_reason) ? { capture_reason: catalogMeta.capture_reason } : {}),
+  } : {};
 
   const event = {
     schema: TASK_PLAN_EVENT_SCHEMA,
@@ -152,6 +157,7 @@ export function buildTaskPlanEvent({
     occurred_at: formatOccurredAt(now),
     source: TASK_PLAN_SOURCES.includes(source) ? source : "facet.work",
     catalog_snapshot: {
+      ...captureMeta,
       digest: catalogDigest,
       ability_count: abilityCount,
       ...(registry?.schema ? { registry_schema: registry.schema } : {}),
