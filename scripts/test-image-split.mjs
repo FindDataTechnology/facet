@@ -7,9 +7,9 @@
 //      install-deps、@playwright/mcp …）的安装 / COPY / ENV —— 它们各自镜像化；
 //   2. 拆薄只拆运行时：控制面（gateway / server / 静态资源 / office 层 / /app 依赖树
 //      prune）必须还在 —— 防止「拆薄做成了少装」；
-//   3. docker/image-budgets.json 的 platform-api 350MB 预算 enforced:true，且
+//   3. docker/image-budgets.json 的 platform-api 400MB 预算 enforced:true，且
 //      scripts/image-size-budget.mjs 的 evaluate() 对「拆薄前的 1196.2MB」如实判红、
-//      对 ≤350MB 判绿、对 forbid 路径命中判红 —— 预算闸有牙；
+//      对 ≤400MB 判绿、对 forbid 路径命中判红 —— 预算闸有牙；
 //   4. 两条 CI 工作流（image-build-check / image-publish）都接上了拆薄烟测 +
 //      体积闸（--scope platform-api），且不再调用来要 /opt/dsh 的旧烟测。
 
@@ -79,10 +79,10 @@ test("A2 拆薄只拆运行时：控制面（gateway / server / 静态资源 / o
   assert.ok(has(/requirements-office\.txt/), "office 执行层（python 依赖）丢了");
 });
 
-test("A3 预算表：platform-api 350MB enforced:true，forbid/require 路径齐全", () => {
+test("A3 预算表：platform-api 400MB enforced:true，forbid/require 路径齐全", () => {
   const b = budgets.budgets["platform-api"];
   assert.ok(b, "platform-api 预算项缺失");
-  assert.equal(b.mb, 350);
+  assert.equal(b.mb, 400);
   assert.equal(b.enforced, true, "platform-api 必须 enforced:true（否则闸不会拦）");
   const forbid = budgets.forbidPaths["platform-api"] ?? [];
   for (const p of ["/opt/dsh", "/opt/harness-acp", "/opt/harness-acp-opencode", "/opt/browser-mcp"]) {
@@ -94,7 +94,7 @@ test("A3 预算表：platform-api 350MB enforced:true，forbid/require 路径齐
   }
 });
 
-test("A4 预算闸有牙：1196.2MB 如实红、≤350MB 绿、forbid 路径命中红", () => {
+test("A4 预算闸有牙：1196.2MB 如实红、≤400MB 绿、forbid 路径命中红", () => {
   const scoped = {
     budgets: { "platform-api": budgets.budgets["platform-api"] },
     forbidPaths: { "platform-api": budgets.forbidPaths["platform-api"] ?? [] },

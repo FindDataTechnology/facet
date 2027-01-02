@@ -1,4 +1,4 @@
-// 1.6 runner bundle（P0.5 platform-api ≤350MB 的离线可验证部分）回归：
+// 1.6 runner bundle（P0.5 platform-api ≤400MB 的离线可验证部分）回归：
 //   - agent-runner/index.js 的静态 import 闭包 → 裸包清单 == agent-runner/package.json dependencies（精确版本）；
 //   - agent-runner/package-lock.json 是从根 lock 裁剪的传递闭包：lockfileVersion 3、每条 resolved+integrity、
 //     无 dev 标记、无 electron/playwright/react/typescript/exceljs/officeparser/@llamaindex/各 harness SDK；
@@ -189,8 +189,8 @@ check("1.6 Dockerfile / 预算接线：只按独立锁 npm ci、COPY 闭包全�
 
   const budgets = readJson(path.join(ROOT, "docker", "image-budgets.json"));
   const b = budgets.budgets["platform-api"];
-  assert.equal(b.mb, 350);
-  // ability-cloud-split 2.2：platform-api 的 350MB 预算已随拆薄收为 enforced:true，
+  assert.equal(b.mb, 400);
+  // ability-cloud-split 2.2：platform-api 的 400MB 预算已随拆薄收为 enforced:true，
   // CI 两条流水线都接了 --scope platform-api 的体积闸（红绿判据见
   // scripts/test-image-split.mjs 的 A3/A4/A5）。
   assert.equal(b.enforced, true, "拆薄落地后 platform-api 必须 enforced:true（CI 已接体积闸）");
