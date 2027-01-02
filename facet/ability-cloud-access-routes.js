@@ -21,6 +21,7 @@ import { createDeviceChallenge, verifyDeviceAttestation } from "../lib/ability-d
 import { attributeSample, normalizeMeteringSample, recomputeUsage } from "../lib/ability-metering.js";
 import { mintAbilityToken, summarizeAbilityToken } from "../lib/ability-access-token.js";
 import { subjectOf } from "./ability-call-routes.js";
+import { buildCloudCatalog } from "../lib/ability-cloud-catalog.js";
 
 const BASE = "/api/abilities/cloud-access";
 
@@ -31,13 +32,18 @@ function bodyOf(req) {
 /**
  * 令牌来源：请求体优先 → `x-ability-token` → `Authorization: Bearer …`。
  *
- * 两条必须成立的事实：
+ * 三条必须成立的事实：
  *   · 本机用 `facet hosting` 落的是 header，所以 header 路径不能少；
  *   · 平台身份本身也是 `Authorization: Bearer rbac1.…`（见 lib/rbac-identity.js）。这种三段
  *     的 `rbac1.` 令牌**不是** ability 令牌，所以从 Authorization 里读到它时按"没带令牌"处理，
  *     否则"带着平台身份来裁一次"会被报成 `ability_token_invalid`——客户第一次调用就失败。
  *     要同时带两种凭据，ability 令牌走 `x-ability-token`；写进 body.token 的 rbac1 令牌仍按
- *     令牌校验（fail-closed，不静默当成没带）。
+ *     令牌校验（fail-closed，不静默当成没带）；
+ *   · 客户首登拿到的是 app 配对令牌（`POST /api/app/pair`），它是 JWT（`h.p.s`，两个点）躺在
+ *     同一处 `Authorization: Bearer …`。而 ability 令牌是两段（`<claims>.<sig>`，一个点）。
+ *     判据就用这个**结构差异**：一个点的按能力令牌校验（验不过就报 `ability_token_invalid`，
+ *     不静默吞掉），其余按平台身份处理（真实不成立时 gate 早已 401）。
+ *     要同时带两种凭据时令牌走 `x-ability-token`（或 body.token）。
  */
 function tokenOf(req, body) {
   const inline = typeof body.token === "string" ? body.token.trim() : "";
@@ -48,7 +54,9 @@ function tokenOf(req, body) {
   const match = /^Bearer\s+(.+)$/i.exec(header);
   if (!match) return null;
   const value = match[1].trim();
-  return isPlatformIdentity(value) ? null : value;
+  if (isPlatformIdentity(value)) return null;
+  // 两段 = ability 令牌形状；三段（JWT：app 配对令牌 / mp 令牌）或不成形 = 平台身份。
+  return value.split(".").length === 2 ? value : null;
 }
 
 /** 平台 RBAC 身份凭证（`rbac1.<payload>.<sig>`）不是 ability 令牌。 */
@@ -68,7 +76,7 @@ function abilityOf(body) {
  * 注册路由。`authorizer` 缺省为 null（无 RBAC 池的部署）：此时不做策略裁决，
  * 但身份、撤销、令牌、配额这些**能力侧**规则仍然生效——门不能因为没配 RBAC 就敞开。
  */
-export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, authorizer = null, secret = null, now = () => Date.now(), ttlSec = 300, requireAttestation = true, wake = null } = {}) {
+export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, authorizer = null, secret = null, now = () => Date.now(), ttlSec = 300, requireAttestation = true, wake = null, listHosted = null, hostProfileId = null } = {}) {
   if (!store) throw new TypeError("registerAbilityCloudAccessRoutes requires a cloud access store");
   if (typeof resolveUser !== "function") throw new TypeError("registerAbilityCloudAccessRoutes requires resolveUser(req)");
 
@@ -81,6 +89,9 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
       res.status(401).json({ ok: false, error: "login_required", code: "ability_login_required", message: "云端能力需要已登录的设备身份", loginUrl: "/auth/login" });
       return null;
     }
+    // 把已解析的主体挂到 req 上：下游靠它区分"Authorization 里这枚 Bearer 是平台身份"还是
+    // "是 ability 令牌"。gate 是唯一解析点，不重复解析身份。
+    req.user = user;
     if (!authorizer) return { subject, user };
     const verdict = await authorizer.authorize({ req, resolveUser, action, resource, audit: true });
     if (!verdict.allowed) {
@@ -97,6 +108,18 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     }
     return { subject, user };
   }
+
+  // ── 目录：云端有哪些能力真的能承担（客户在本机先"看见"，再决定调不调）────────
+  app.get(`${BASE}/catalog`, async (req, res) => {
+    const ctx = await gate(req, res, "ability.cloud_access.catalog", "ability-catalog:*");
+    if (!ctx) return undefined;
+    let hosted = [];
+    if (typeof listHosted === "function") {
+      hosted = (await Promise.resolve(listHosted({ subject: ctx.subject }))) ?? [];
+    }
+    const catalog = buildCloudCatalog({ abilities: hosted, now: now(), hostProfileId: hostProfileId ?? null });
+    return res.json({ ok: true, catalog });
+  });
 
   // ── 设备 ──────────────────────────────────────────────────────────────────
   // 挑战一次性：发出去的 nonce 用过即作废（重放同一份签名拿不到第二台设备）。

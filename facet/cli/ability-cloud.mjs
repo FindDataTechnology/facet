@@ -32,6 +32,7 @@ import {
   inspectPlatformIdentity,
   loadOrCreateDeviceKey,
 } from "../../lib/ability-cloud-client.js";
+import { planAbilityResidency } from "../../packages/facet-kernel/src/ability-residency-plan.js";
 
 const STATE_SCHEMA = "ability-cloud-state/1";
 
@@ -73,6 +74,10 @@ const FLAGS = {
   url: "value",
   token: "value",
   name: "value",
+  code: "value",
+  label: "value",
+  bindings: "value",
+  local: "value",
   ability: "value",
   tools: "value",
   ttl: "value",
@@ -155,13 +160,14 @@ function buildClient(flags, state) {
 
 /** 设备 id：机器名 + 稳定后缀，跨进程一致，不随 cwd 变。 */
 function defaultDeviceId() {
+  // 必须过 facet 配对门的 ^[A-Za-z0-9._-]{1,64}$：冒号会让首登直接 400。
   const host = os.hostname().replace(/[^A-Za-z0-9._-]/g, "-").toLowerCase();
-  return `cli:${host}`;
+  return `cli-${host}`.slice(0, 64);
 }
 
 const HELP = `facet-cloud —— 本机调云端能力
 
-  login    --url <base> [--token <身份>]           记住云端地址与平台身份（写 0600 状态文件）
+  login    --url <base> [--code <6位绑定码>] [--token <身份>]   首登：绑定码换平台身份（写 0600）
   pair     [--name <显示名>] [--device <id>]       挑战→本机 Ed25519 签名→配对
   devices                                          列本主体的设备
   grant    --ability <id[@ver]> --tools a,b [--quota-calls N] [--expires 7d]
@@ -192,24 +198,73 @@ async function run(argv) {
   const state = readState();
 
   if (sub === "login") {
-    const baseUrl = flags.url || process.env.FACET_CLOUD_URL || state.baseUrl;
+    const baseUrl = (flags.url || process.env.FACET_CLOUD_URL || state.baseUrl || "").replace(/\/+$/, "");
     if (!baseUrl) throw new AbilityCloudError("usage_missing_url", "缺少 --url（云端地址）");
-    const bearer = flags.token || process.env.FACET_CLOUD_TOKEN || state.bearer || null;
-    // 平台身份是 `rbac1.<payload>.<sig>` 时能离线看出"是谁、还能用多久"——过期了就别发请求。
+    const next = { ...state, baseUrl, keyFile: state.keyFile || keyPathFor(statePath()) };
+
+    // 首登正路：绑定码 → app token（同一个设备公钥换平台身份，不是另造一套钥匙）
+    let bearer = flags.token || process.env.FACET_CLOUD_TOKEN || state.bearer || null;
+    let email = state.email ?? null;
+    let via = bearer ? "既有平台身份" : "没有平台身份（云端会拒：ability_login_required）";
+    if (flags.code) {
+      const { client } = buildClient({ ...flags, url: baseUrl, token: null }, next);
+      const paired = await client.pairWithCode({ code: flags.code, label: flags.label || undefined });
+      bearer = paired.token;
+      email = paired.email;
+      via = `绑定码换取（${email ?? "未知账号"}）`;
+    }
+
     const identity = inspectPlatformIdentity(bearer);
     if (identity.isPlatformIdentity && identity.expired) {
       throw new AbilityCloudError("ability_login_expired", `平台身份已过期（${identity.kind ?? "?"}:${identity.id ?? "?"}），请重新登录`);
     }
-    const next = { ...state, baseUrl: baseUrl.replace(/\/+$/, ""), bearer, keyFile: state.keyFile || keyPathFor(statePath()) };
     // 登录要真验一次：能列设备才算"登录成功"，否则只是写了一个字符串。
-    const { client } = buildClient({ ...flags, url: next.baseUrl, token: bearer }, next);
+    const { client } = buildClient({ ...flags, url: baseUrl, token: bearer }, next);
     const devices = await client.listDevices();
-    writeState(next);
-    emit(flags, { ok: true, baseUrl: next.baseUrl, devices: devices.devices ?? [], loggedIn: Boolean(bearer) }, [
-      `✓ 已记住 ${next.baseUrl}`,
-      `  ${bearer ? `带平台身份（${identity.isPlatformIdentity ? `${identity.kind ?? "?"}:${identity.id ?? "?"}，剩 ${identity.secondsLeft ?? "?"}s` : "非 rbac1 形式，仅由云端校验"}）` : "没有平台身份（云端会拒：ability_login_required）"}`,
+    writeState({ ...next, bearer, email });
+    emit(flags, { ok: true, baseUrl, email, loggedIn: Boolean(bearer), via, devices: devices.devices ?? [] }, [
+      `✓ 已记住 ${baseUrl}`,
+      `  身份来源：${via}`,
       `  本主体设备 ${devices.count ?? 0} 台`,
     ].join("\n"));
+    return 0;
+  }
+
+  if (sub === "catalog") {
+    const { client } = buildClient(flags, state);
+    const out = await client.catalog();
+    const list = out.catalog?.abilities ?? [];
+    const lines = list.map((a) => {
+      const face = a.serviceFace ? `重件·${a.serviceFace}` : "常规";
+      const auth = a.eval?.loginRequired === false ? "可匿名" : "需登录";
+      return `  ${a.ability.id}@${a.ability.version}  ${face}  驻留 ${a.residency}  ${a.toolCount} 个工具  ${auth}`;
+    });
+    const skipped = (out.catalog?.skipped ?? []).map((s) => `  - ${s.id ?? "?"}: ${s.code}（${s.reason}）`);
+    emit(flags, out, [
+      `云端能力 ${out.catalog?.count ?? 0} 个（重件 ${out.catalog?.heavyCount ?? 0} 个）`,
+      ...lines,
+      ...(skipped.length > 0 ? ["未上目录：", ...skipped] : []),
+    ].join("\n"));
+    return 0;
+  }
+
+  if (sub === "plan") {
+    const wanted = String(flags.bindings ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+    if (wanted.length === 0) throw new AbilityCloudError("usage_missing_bindings", "缺少 --bindings（要挂载的能力，逗号分隔）");
+    const localIds = String(flags.local ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+    const { client } = buildClient(flags, state);
+    const [catalogOut, grantsOut] = await Promise.all([client.catalog(), client.listGrants().catch(() => ({ grants: [] }))]);
+    const bindings = wanted.map((raw) => {
+      const at = raw.lastIndexOf("@");
+      return at > 0 ? { id: raw.slice(0, at), range: raw.slice(at + 1) } : { id: raw };
+    });
+    const plan = planAbilityResidency({ bindings, local: localIds, catalog: catalogOut.catalog, grants: grantsOut.grants ?? [] });
+    const lines = plan.plan.map((p) => {
+      const where = p.mode === "local" ? "本地" : p.mode === "cloud" ? "云端" : "不通";
+      const extra = p.mode === "cloud" ? `${p.cloud?.heavy ? "重件·" : ""}${p.requires === "login" ? "需登录" : "免登录"}  ${p.tools?.length ?? 0} 个工具` : p.code ?? "";
+      return `  ${p.ability.id}${p.ability.range ? `@${p.ability.range}` : ""}  ${where}  ${extra}${p.mode === "blocked" ? `（${p.reason}）` : ""}`;
+    });
+    emit(flags, plan, [`挂载 ${plan.plan.length} 个能力：${plan.summary}`, ...lines].join("\n"));
     return 0;
   }
 

@@ -636,11 +636,35 @@ const abilityWake = process.env.FACET_ABILITY_WAKE === "1"
     })
   : null;
 if (!abilityWake) console.warn("[ability-cloud-access] 未开启按需唤醒（FACET_ABILITY_WAKE=1 开启）；/wake 将返回 503 而不是假装能起");
+// Versioned Ability registry (ability layer): packs/agents bind abilityRefs;
+// the runtime resolves them into immutable mount snapshots, so abilities can
+// be updated independently of pack releases.
+let abilityStore = null;
+try {
+  const abilityDb = openFacetDatabase({ file: path.join(DATA_ROOT, "packs.db"), label: "packs" }).db;
+  abilityStore = createAbilityStore({ db: abilityDb });
+} catch (err) {
+  console.warn(`[facet] ability registry unavailable: ${err?.message || err}`);
+}
+
 registerAbilityCloudAccessRoutes(app, {
   store: cloudAccessStore,
   resolveUser,
   authorizer: rbacStore ? createDashboardAuthorizer({ store: rbacStore, channel: "facet-cloud-access" }) : null,
   wake: abilityWake,
+  // 目录：只列"云端真能承担"的能力 = 有版本、且 manifest 声明了驻留档；服务面声明自洽。
+  listHosted: abilityStore
+    ? () =>
+        abilityStore
+          .listAbilities()
+          .filter((a) => !a.deprecated)
+          .map((a) => {
+            const version = a.stableVersion ?? a.latestVersion;
+            const row = version ? abilityStore.getVersion(a.id, version) : null;
+            return row ? { abilityId: row.abilityId, version: row.version, digest: row.digest, manifest: row.manifest } : null;
+          })
+          .filter(Boolean)
+    : null,
 });
 // Personal workbench (per-principal overlay + team-template publish gate).
 registerWorkbenchRoutes(app, {
@@ -975,16 +999,6 @@ registerSolutionRoutes(app, {
   rbacStore,
 });
 
-// Versioned Ability registry (ability layer): packs/agents bind abilityRefs;
-// the runtime resolves them into immutable mount snapshots, so abilities can
-// be updated independently of pack releases.
-let abilityStore = null;
-try {
-  const abilityDb = openFacetDatabase({ file: path.join(DATA_ROOT, "packs.db"), label: "packs" }).db;
-  abilityStore = createAbilityStore({ db: abilityDb });
-} catch (err) {
-  console.warn(`[facet] ability registry unavailable: ${err?.message || err}`);
-}
 if (abilityStore) {
   registerAbilityRoutes(app, { store: abilityStore, resolveUser, rbac: { store: rbacStore } });
 }
