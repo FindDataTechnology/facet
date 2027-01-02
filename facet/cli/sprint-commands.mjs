@@ -784,8 +784,25 @@ function runShow({ flags }) {
   };
 }
 
+// 工作树根目录 .git 链接有效吗：工作树里 .git 是文件（`gitdir: <repo>/.git/worktrees/<name>`），
+// 主仓里是目录。纯 fs 判定，不起 git 子进程。
+function gitLinkPointsSomewhere(dir) {
+  try {
+    const gitPath = path.join(dir, ".git");
+    const st = fs.statSync(gitPath);
+    if (st.isDirectory()) return true;
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(gitPath, "utf8"));
+    return Boolean(m && fs.existsSync(path.resolve(dir, m[1].trim())));
+  } catch { return false; }
+}
+
 function isInsideWorktree(dir) {
-  return Boolean(dir) && fs.existsSync(dir) && tryGit(dir, ["rev-parse", "--is-inside-work-tree"]) === "true";
+  if (!dir || !fs.existsSync(dir)) return false;
+  // 先走纯 fs 快路：以前每次都 spawnSync git rev-parse（15s 超时）。39k 文件仓库 +
+  // 高负载时一次调用能慢到超时 → 被误判成「不在工作树里」→ 好的工作树被 git worktree
+  // remove 拆掉重建（2027-01-02 05:55Z 实测 pkt-032）；18 路派发还会在主线程串行阻塞。
+  if (gitLinkPointsSomewhere(dir)) return true;
+  return tryGit(dir, ["rev-parse", "--is-inside-work-tree"]) === "true";
 }
 
 function appendWorktreeExcludes(worktree, patterns = []) {
@@ -903,6 +920,7 @@ function ensureWorktree({ repo, baseRef, worktree, label = "packet" }) {
 
 async function isInsideWorktreeAsync(dir) {
   if (!dir || !fs.existsSync(dir)) return false;
+  if (gitLinkPointsSomewhere(dir)) return true;
   const out = await gitAsync(dir, ["rev-parse", "--is-inside-work-tree"], { timeout: 15000 });
   return out.ok && out.stdout === "true";
 }
