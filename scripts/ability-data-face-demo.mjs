@@ -15,7 +15,7 @@
 // datasets.json 里的 file 与视图 SQL，协议、门禁、行数纪律一个字都不变。
 
 import { createServer } from "node:http";
-import { execSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { sign as edSign, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -86,8 +86,13 @@ fs.writeFileSync(datasetsFile, JSON.stringify({
 
 // ── 真路由 + 真 worker（与生产同一份代码）──────────────────────────────────
 const store = createMemoryCloudAccessStore();
+// 每个 demo 进程给自己一个唯一标记，通过 runner 的 args 传给 worker（worker 忽略多余 argv）。
+// 为什么需要：数进程是**全局**的，同一台机器上别人（或 CI 里并行跑的别的用例）也可能有
+// 同名 worker 进程；不带上自己的标记，"调用前 0 个"就会因为隔壁的进程而假红/假绿。
+const TAG = `--demo-tag=${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 const runner = createWorkerWakeRunner({
   script: WORKER,
+  args: [TAG],
   spawn,
   env: { ...process.env, ABILITY_DATASETS_FILE: datasetsFile, FACET_DATA_ROOT: workDir },
   timeoutMs: 20_000,
@@ -130,7 +135,7 @@ const procs = () => {
     const pids = fs.readdirSync("/proc").filter((pid) => /^\d+$/.test(pid));
     return String(pids.filter((pid) => {
       try {
-        return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("ability-worker.mjs");
+        return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(TAG);
       } catch {
         return false;
       }
@@ -140,7 +145,7 @@ const procs = () => {
   }
   try {
     const out = execFileSync("ps", ["-ax", "-o", "command="], { encoding: "utf8" });
-    return String(out.split("\n").filter((l) => l.includes("ability-worker.mjs") && !l.includes("ps -ax")).length);
+    return String(out.split("\n").filter((l) => l.includes(TAG) && !l.includes("ps -ax")).length);
   } catch {
     throw new Error("数不了 worker 进程：/proc 与 ps 都不可用，这个演示不该在无法观测的环境里跑");
   }

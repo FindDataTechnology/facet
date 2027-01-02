@@ -52,15 +52,25 @@ function builtinDatasets() {
       file: packsDb,
       title: "能力目录与版本历史（只读）",
       views: {
-        abilities: {
-          sql: "SELECT id, name, domain, latest_version, stable_version, deprecated, updated_at FROM abilities ORDER BY updated_at DESC LIMIT ?",
+        // 视图必须对着**真实**的 packs.db 结构写。第一版是按"能力目录"的想象写的
+        // （abilities / ability_versions），上线后在真库里直接 `no such table: abilities`——
+        // 单测用的合成库和真库同构才算数，见 test/ability-worker.test.mjs 的 fixture。
+        packs: {
+          sql: "SELECT id, category, visibility, unlisted, featured, created_at FROM packs ORDER BY created_at DESC LIMIT ?",
           params: ["limit"],
-          columns: ["id", "name", "domain", "latest_version", "stable_version", "deprecated", "updated_at"],
+          columns: ["id", "category", "visibility", "unlisted", "featured", "created_at"],
         },
         versions: {
-          sql: "SELECT ability_id, version, published_at, published_by FROM ability_versions WHERE (? IS NULL OR ability_id = ?) ORDER BY published_at DESC LIMIT ?",
-          params: ["ability_id", "ability_id", "limit"],
-          columns: ["ability_id", "version", "published_at", "published_by"],
+          // 位置参数，不用命名参数：node:sqlite 不接受"命名 + 匿名"混用，
+          // 而 limit 一定是匿名的（它由 clampLimit 算出来，不是调用方给的原文）。
+          sql: "SELECT pack_id, version, name, published_at, author_email FROM pack_versions WHERE (? IS NULL OR pack_id = ?) ORDER BY published_at DESC LIMIT ?",
+          params: ["pack_id", "pack_id", "limit"],
+          columns: ["pack_id", "version", "name", "published_at", "author_email"],
+        },
+        latest: {
+          sql: "SELECT pack_id, MAX(version) AS latest_version, COUNT(*) AS version_count FROM pack_versions GROUP BY pack_id ORDER BY latest_version DESC LIMIT ?",
+          params: ["limit"],
+          columns: ["pack_id", "latest_version", "version_count"],
         },
       },
     },
