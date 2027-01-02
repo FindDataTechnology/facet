@@ -242,7 +242,7 @@ export function createPackRegistry({ file }) {
   if (!db.prepare(`SELECT 1 FROM agent_runners LIMIT 1`).get() && process.env.AGENT_SERVING_RUNNER_URL) {
     db.prepare(`INSERT INTO agent_runners (id, base_url, port_base, port_span, note, created_at) VALUES (?, ?, 8791, 32, ?, ?)`)
       .run(
-        process.env.AGENT_SERVING_DEFAULT_RUNNER_ID || "default-runner",
+        process.env.AGENT_SERVING_DEFAULT_RUNNER_ID || "cheap-1",
         process.env.AGENT_SERVING_RUNNER_URL,
         "seeded from AGENT_SERVING_RUNNER_URL (legacy single runner)",
         Date.now(),
@@ -2734,7 +2734,7 @@ export function registerPackRoutes(app, {
     // the narrower key for mint/cleanup, the full key for balance and user
     // reads) — this module no longer reads or overrides admin credentials.
     const sub2api = createGatewayAdmin(cfg.sub2api);
-    const panelUrl = process.env.SUB2API_PANEL_URL || "https://your-billing-panel.example";
+    const panelUrl = process.env.SUB2API_PANEL_URL || "https://token.finddatatech.cloud";
     let billing = { linked: false };
     let billingKeys = {}; // agentId → pk_ reference (descriptor carries these)
     const billingKeyValues = new Map(); // keyRef → plaintext (never logged)
@@ -3409,7 +3409,7 @@ export function registerPackRoutes(app, {
     const user = auth(req, res);
     if (!user) return;
     const cfg = deployConfig();
-    const panelUrl = process.env.SUB2API_PANEL_URL || "https://your-billing-panel.example";
+    const panelUrl = process.env.SUB2API_PANEL_URL || "https://token.finddatatech.cloud";
     const sub2api = createGatewayAdmin(cfg.sub2api);
     if (!sub2api || sub2api.degraded()) return res.json({ linked: false, balance: null, accountState: null, panelUrl });
     let account = registry.billingAccount(user.email);
@@ -3441,7 +3441,7 @@ export function registerPackRoutes(app, {
     const user = auth(req, res);
     if (!user) return;
     const cfg = deployConfig();
-    const panelUrl = process.env.SUB2API_PANEL_URL || "https://your-billing-panel.example";
+    const panelUrl = process.env.SUB2API_PANEL_URL || "https://token.finddatatech.cloud";
     const sub2api = createGatewayAdmin(cfg.sub2api);
     if (sub2api.degraded()) {
       return res.status(503).json({ error: "billing snapshot source not configured", code: "billing-unavailable" });

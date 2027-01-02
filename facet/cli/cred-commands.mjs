@@ -7,18 +7,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { openVault, defaultVaultDir, ENTRY_KINDS } from "../../lib/credential-vault.js";
+import {
+  openVault,
+  defaultVaultDir,
+  vaultStatus,
+  resolvePrincipal,
+  sessionHint,
+  ENTRY_KINDS,
+} from "../../lib/credential-vault.js";
 
-const USAGE = `usage: facet cred <ls|get|resolve|env|ssh|set|rotate|rm|audit> [options]
+const USAGE = `usage: facet cred <ls|get|resolve|env|ssh|set|rotate|rm|audit|doctor|init> [options]
 
   ls [--for-host <h>] [--project <p>] [--space <s>] [--json]
        只列元数据（id/kind/label/scope/rotatedAt），永不输出明文
   get <id> [--reveal] [--json]
        默认遮罩；--reveal 需 credential.read 且条目 scope 命中
   resolve <host> [--json]
-  env <id> [--name VAR] [--json]
-       打印 export VAR='<value>'，给启动脚本 eval 用（明文只活一瞬）
        按主机反查该用哪条凭据（给 id/user/port/candidates）
+  env <id> [--name VAR] [--json] [--style sh|cmd]
+       打印 export VAR='<value>'，给启动脚本 eval 用（明文只活一瞬）
   ssh <host> [--as <user>] -- <remote command...>
        解析凭据 → 临时私钥(0600) → 起 ssh → 退出即清理
   set <id> --kind <k> [--label <l>] [--host <h,..>] [--project <p,..>]
@@ -26,8 +33,16 @@ const USAGE = `usage: facet cred <ls|get|resolve|env|ssh|set|rotate|rm|audit> [o
   rotate <id> (--file <path> | --stdin)
   rm <id>
   audit [--path <p> ...] [--json]
+  doctor [--json]
+       报运行时/身份/策略来源/条目数；缺运行时退出码 3
+  init
+       建空 vault + 主密钥（装能力的最后一步，不写任何凭据）
 
-env: FACET_CRED_DIR / FACET_CRED_KEY_FILE / FACET_CRED_PRINCIPAL / FACET_CRED_POLICY`;
+  写操作（set/rotate/rm）只给本机人类 owner。agent 会话要写必须显式
+  --as-owner <本机用户名>，会以 owner 身份执行并在审计里记 escalatedBy。
+
+env: FACET_CRED_DIR / FACET_CRED_KEY_FILE / FACET_CRED_PRINCIPAL / FACET_CRED_POLICY
+     FACET_RBAC_POLICIES_FILE / FACET_AGENT_ID / TIDE_SLOT_ID / FACET_SLOT_ID`;
 
 function parse(argv) {
   const out = { _: [], flags: {}, rest: [] };
@@ -58,8 +73,9 @@ const osUser = () => {
     return "owner";
   }
 };
-// 默认身份是「本机人类账号」——库与钥匙都在本机，引导期就该由它来读写（每次落审计）。
-const principalOf = (flags, env) => flags.principal ?? env.FACET_CRED_PRINCIPAL ?? `user:${osUser()}`;
+
+// 写操作只给本机人类 owner；agent 会话要写必须 --as-owner <本机用户名>（审计记 escalatedBy）。
+const WRITE_VERBS = new Set(["set", "rotate", "rm"]);
 
 function readSecret(flags) {
   if (flags.file) return fs.readFileSync(path.resolve(String(flags.file)), "utf8");
@@ -70,22 +86,24 @@ function readSecret(flags) {
 export async function runCredCommand(argv, { env = process.env, out = process.stdout, err = process.stderr } = {}) {
   const { _, flags } = parse(argv);
   const verb = _[0];
-  // 审计事件默认只落 FACET_CRED_AUDIT_LOG（追加写），不污染终端；--verbose 才回显。
-  const auditLog = env.FACET_CRED_AUDIT_LOG;
+  // 审计默认落 <凭据目录>/audit.log（追加写、0600）：不配置也必须留痕，不能被"忘了设环境变量"关掉。
+  // 需要改位置用 FACET_CRED_AUDIT_LOG；显式 FACET_CRED_AUDIT_LOG=off 才关。
+  const auditLog =
+    env.FACET_CRED_AUDIT_LOG === "off"
+      ? null
+      : env.FACET_CRED_AUDIT_LOG || path.join(defaultVaultDir(env), "audit.log");
   const logger = (e) => {
     if (auditLog) {
       try {
         fs.appendFileSync(auditLog, `${JSON.stringify({ at: new Date().toISOString(), ...e })}\n`, { mode: 0o600 });
       } catch {
-        /* 审计写失败不阻断读面，但仍回显到 stderr */
-        err.write(`${JSON.stringify(e)}\n`);
+        /* 审计写失败（如目标目录还没建）不阻断读面；--verbose 才回显 */
+        if (flags.verbose) err.write(`${JSON.stringify(e)}\n`);
       }
       return;
     }
     if (flags.verbose) err.write(`${JSON.stringify(e)}\n`);
   };
-  const vault = openVault({ dir: defaultVaultDir(env), env, logger });
-  const principal = principalOf(flags, env);
   const json = Boolean(flags.json);
   const emit = (obj) => out.write(json ? `${JSON.stringify(obj, null, 2)}\n` : renderText(obj));
 
@@ -94,7 +112,86 @@ export async function runCredCommand(argv, { env = process.env, out = process.st
     return 0;
   }
 
+  // 身份：显式 > agent 会话标记 > 本机人类账号。agent 不能默认借用 owner 全权。
+  const identity = resolvePrincipal({ env, explicit: flags.principal ?? null });
+  let principal = identity.principal;
+  let escalatedBy = null;
+  if (flags["as-owner"]) {
+    const owner = String(flags["as-owner"]);
+    if (owner !== osUser()) {
+      err.write(`--as-owner 只能代本机 owner 执行：本机是 ${osUser()}，不是 ${owner}\n`);
+      return 2;
+    }
+    if (!WRITE_VERBS.has(verb)) {
+      err.write("--as-owner 只用于写操作（set/rotate/rm）；读操作请用真实身份\n");
+      return 2;
+    }
+    escalatedBy = identity.principal;
+    principal = `user:${owner}`;
+  }
+
+  // 缺运行时的机器必须显式报错，不许静默退化成翻文件。
+  const status = vaultStatus({ dir: defaultVaultDir(env), env });
+  if (!status.present && verb !== "doctor" && verb !== "init" && !WRITE_VERBS.has(verb)) {
+    const hint = `先装能力：bash scripts/install-cred-runtime.sh（建空 vault + facet-cred 入口），不要绕过能力去翻 ~/.ssh 或 secrets/*.json`;
+    if (json) emit({ ok: false, error: { code: "CRED_RUNTIME_MISSING", message: status.dir, hint } });
+    else out.write(`error: CRED_RUNTIME_MISSING ${status.dir}\n${hint}\n`);
+    return 3;
+  }
+
+  const vault = WRITE_VERBS.has(verb) || status.present ? openVault({ dir: defaultVaultDir(env), env, logger, create: WRITE_VERBS.has(verb) }) : null;
+  if (escalatedBy) {
+    logger({ event: "cred.escalation", principal, escalatedBy, verb, sessionId: sessionHint(env) });
+  }
+
   switch (verb) {
+    case "init": {
+      // 装能力的最后一步：建目录 + 主密钥 + 空 vault（0700/0600），不写任何凭据。
+      const existing = vaultStatus({ dir: defaultVaultDir(env), env });
+      if (existing.present) {
+        out.write(`already initialized: ${existing.file} (${existing.entries} entries)\n`);
+        return 0;
+      }
+      const created = openVault({ dir: defaultVaultDir(env), env, logger, create: true });
+      if (!fs.existsSync(created.file)) {
+        fs.writeFileSync(created.file, `${JSON.stringify({ schema: "credential-vault/1", entries: [] }, null, 2)}\n`, {
+          mode: 0o600,
+        });
+        try {
+          fs.chmodSync(created.file, 0o600);
+        } catch {
+          /* windows 忽略 */
+        }
+      }
+      out.write(`initialized ${created.dir}\n`);
+      return 0;
+    }
+    case "doctor": {
+      const report = {
+        ok: status.present,
+        runtime: status.present ? "present" : "missing",
+        dir: status.dir,
+        vault: status.file,
+        entries: status.entries,
+        masterKey: status.keyPresent ? "present" : "missing",
+        principal: identity.principal,
+        principalSource: identity.source,
+        policySource: status.policySource,
+        policies: status.policyCount,
+        mode: status.policySource ? "enforce" : "bootstrap-owner",
+        sessionId: sessionHint(env),
+        hint: status.present ? null : "bash scripts/install-cred-runtime.sh",
+      };
+      if (json) {
+        emit(report);
+      } else {
+        out.write(`runtime       ${report.runtime}${report.ok ? "" : ` (${report.hint})`}\n`);
+        out.write(`vault         ${report.vault} (${report.entries} entries, key ${report.masterKey})\n`);
+        out.write(`principal     ${report.principal} ← ${report.principalSource}\n`);
+        out.write(`policy        ${report.policySource ?? "(none · 引导期本机 owner)"} → ${report.mode}\n`);
+      }
+      return report.ok ? 0 : 3;
+    }
     case "ls": {
       const res = vault.list({ principal, host: flags["for-host"], project: flags.project, space: flags.space });
       if (!res.ok) return fail(res, json, out);

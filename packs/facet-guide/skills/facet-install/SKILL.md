@@ -115,5 +115,5 @@ pack manifest 可声明 `harnessCompat`：
 
 ### `pack deps` 的输入形态（重要）
 
-- 已发布的 CLI 0.5.10：`<packRef>` 只吃**市场 id/URL**；指本地目录会报「智能体未找到」，市场详情接口 5xx 时也会被错报成「未找到」。
-- CLI 主线已修（`facet/cli/pack-deps.mjs` + `facet.js` 的 `readLocalPackDetail`）：`<packRef>` 先按**本地目录**（`manifest.json` / `pack.json`）或 manifest JSON 文件解析，标注 `source=local`；只有本地不存在才请求市场，5xx 明确说「市场暂时不可用」。下一版 CLI 发布后，本地做包的人不用先发到市场就能看依赖树。
+- CLI ≥ 0.5.11：`<packRef>` 先按**本地目录**（`manifest.json` / `pack.json`）或 manifest JSON 文件解析，结果标 `source=local`；只有本地不存在才请求市场，市场 5xx 明确报「市场暂时不可用」而不是「智能体未找到」。
+- CLI 0.5.10 及更早：`<packRef>` 只吃**市场 id/URL**，指本地目录会报「智能体未找到」。本地做包的人先升级：`npx --registry=https://registry.npmjs.org @finddatatechnology/facet@latest pack deps ./我的包`。

@@ -58,6 +58,7 @@ on:
       - "market-*.json"
       - "builtin-annotations.json"
       - "chart-replay-allowlist.json"
+      - "facet-image-prune.json"
       - ".github/workflows/facet-image.yml"
   workflow_dispatch:
 
