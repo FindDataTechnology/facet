@@ -4097,7 +4097,7 @@ export function registerPackRoutes(app, {
     res.json({ ok: true });
   });
 
-  // 我的订阅读面 (fix-facet-subscription-ui-honest 2.1): 谦面只写不读,
+  // 我的订阅读面 (fix-facet-subscription-ui-honest 2.1): FACET 只写不读,
   // 补齐订阅列表供 MineView 与详情页判定已订阅态。返回所有有效订阅,
   // 不只带更新的行。
   app.get("/api/packs/subscriptions/mine", (req, res) => {

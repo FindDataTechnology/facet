@@ -2351,7 +2351,8 @@
       "comm": "交流中心",
       "infra": "运行观测",
       "expose": "对外入口",
-      "home": "工作台"
+      "home": "工作台",
+      "credentials": "凭据"
     },
     "account": {
       "menuLabel": "账号",

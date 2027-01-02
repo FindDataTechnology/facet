@@ -37,7 +37,7 @@ outcome_status:
     meaning: "超出领域边界、要求替代权威执行/权限/IM 系统或超出受众，转人工/退回"
 terms:
   - term: "canonical domain"
-    definition: "`facet`（谦面 FACET），以 sources/research/facet.md 为一级领域口径；sources/domains.json#facet 与 facet-market.yaml 只是市场供给面快照"
+    definition: "`facet`（FACET），以 sources/research/facet.md 为一级领域口径；sources/domains.json#facet 与 facet-market.yaml 只是市场供给面快照"
   - term: "FACET"
     definition: "AI-native、Multi-Harness × Multi-Agent 的编排与长期协作平台：统一目标/工作/能力装配/权限/验证/记忆与叙事机制，让跨天、跨月、跨 harness 的长期工作持续推进"
   - term: "Multi-Harness"

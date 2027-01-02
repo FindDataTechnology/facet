@@ -2351,7 +2351,8 @@
       "comm": "交流センター",
       "infra": "実行観測",
       "expose": "外部公開",
-      "home": "ワークスペース"
+      "home": "ワークスペース",
+      "credentials": "認証情報"
     },
     "account": {
       "menuLabel": "アカウント",

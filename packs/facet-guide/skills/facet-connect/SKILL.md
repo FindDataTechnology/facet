@@ -1,6 +1,6 @@
 ---
 name: facet-connect
-description: 铸造 wgk- 调用键并连接谦面 MCP，让本会话能真调 facet 工具面。当用户说要连谦面 MCP、铸调用键、facet connect、用 facet 的工具时使用。
+description: 铸造 wgk- 调用键并连接 FACET MCP，让本会话能真调 facet 工具面。当用户说要连 FACET MCP、铸调用键、facet connect、用 facet 的工具时使用。
 allowed-tools: Bash(facet:*)
 license: MIT
 metadata:
@@ -8,7 +8,7 @@ metadata:
   version: "1.13.0"
 ---
 
-# 连谦面 MCP（facet-connect）
+# 连 FACET MCP（facet-connect）
 
 Facet 有两类 MCP 面，别混：
 

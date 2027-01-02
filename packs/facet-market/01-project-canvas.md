@@ -65,7 +65,7 @@
 
 | 项 | 值 |
 |---|---|
-| canonical 领域 / 条线 | `facet` · 谦面 Facet（`facet`） |
+| canonical 领域 / 条线 | `facet` · FACET Facet（`facet`） |
 | 领域本质 | AI-native、Multi-Harness × Multi-Agent 编排与长期协作平台（市场是供给面） |
 | 核心蓝图群（版本） | `facet-core` v39（2026-12-25）；`facet-capability-assembly` v10（2026-12-28）；`long-term-collaboration` v23（2026-12-27）；`goal-driven-self-iteration` v2（2026-12-26）；`harness-context-control` v3（2026-12-25）；`agent-rbac` v40（2026-12-27）；`agent-communication` v2（2026-12-25）；`facet-steward-team` v3（2026-12-24）；`team-builder` v4（2026-12-26）；`work-narrative` v1（2026-12-26）；`facet-market` v4（2026-12-16） |
 | 关键机制 | capability-set/1 能力装配；ACP 真实握手；Facet work `run-card/1` 多节点；Goal Loop `goal-loop/1`；Work Narrative + context pack；agent RBAC 统一裁决；agent_messages 单一账本 |

@@ -2351,7 +2351,8 @@
       "comm": "Comm Center",
       "infra": "Runtime observability",
       "expose": "External access",
-      "home": "Workspace"
+      "home": "Workspace",
+      "credentials": "Credentials"
     },
     "account": {
       "menuLabel": "Account",

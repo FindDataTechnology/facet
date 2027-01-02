@@ -67,6 +67,8 @@ const ObjectDocDetailView = lazy(() => import("./ObjectDocsView").then((m) => ({
 const FleetsView = lazy(() => import("./FleetsView").then((m) => ({ default: m.FleetsView })));
 const ExposeView = lazy(() => import("./ExposeView").then((m) => ({ default: m.ExposeView })));
 const RbacView = lazy(() => import("./RbacView").then((m) => ({ default: m.RbacView })));
+// 凭据（credential ability）：清单 + owner 审批后的明文读取（us-credentials-web-face）。
+const CredentialsView = lazy(() => import("./CredentialsView").then((m) => ({ default: m.CredentialsView })));
 const WorkbenchView = lazy(() => import("./WorkbenchView").then((m) => ({ default: m.WorkbenchView })));
 const WorkbenchSpecView = lazy(() => import("./WorkbenchSpecView").then((m) => ({ default: m.WorkbenchSpecView })));
 const BoardWorkbenchView = lazy(() =>
@@ -111,7 +113,7 @@ const ChatEntryView = lazy(() => import("./ChatEntryView").then((m) => ({ defaul
 // the view level — anonymous viewers get login guidance per pane, so the
 // provider pane (browser-local) stays viewable and #/settings never bounces
 // to the intro landing.
-type View = "intro" | "home" | "chat" | "infra" | "expose" | "packs" | "packDetail" | "catalog" | "docs" | "domains" | "domainDetail" | "objects" | "objectDetail" | "abilities" | "abilitiesBoard" | "abilityDetail" | "mine" | "curate" | "studio" | "fleets" | "tide" | "dashboards" | "dashboardBoard" | "workbench" | "workbenchSpec" | "settings" | "rbac" | "comm" | "legalTerms" | "legalPrivacy";
+type View = "intro" | "home" | "chat" | "infra" | "expose" | "packs" | "packDetail" | "catalog" | "docs" | "domains" | "domainDetail" | "objects" | "objectDetail" | "abilities" | "abilitiesBoard" | "abilityDetail" | "mine" | "curate" | "studio" | "fleets" | "tide" | "dashboards" | "dashboardBoard" | "workbench" | "workbenchSpec" | "settings" | "rbac" | "credentials" | "comm" | "legalTerms" | "legalPrivacy";
 
 /** Identity probe result, in THREE states, and the difference matters:
  *    undefined — the probe has not answered yet (paint nothing identity-gated)
@@ -164,6 +166,8 @@ const VIEW_HASH: Record<View, string> = {
   settings: "#/settings",
   // 权限与决策（agent-rbac 可见面）：只读策略与裁决记录的中枢一页。
   rbac: "#/rbac",
+  // 凭据（credential ability）：元数据清单 + 明文要本机 owner 确认+用途。
+  credentials: "#/credentials",
   // 平台基础层观测台（facet-infra-observability）：六层共用一份快照。
   infra: "#/infra",
   // 对外入口（cross-machine-expose 的控制台可见面）：机器 / 服务 / grant / 审计。
@@ -308,6 +312,8 @@ function viewFromHash(hash: string, user: WhoamiUser): View {
   if (path === "#/workbench") return user ? "workbench" : "intro";
   // 权限与决策（agent-rbac）：签入即可读自己的裁决面；匿名深链退回 intro。
   if (path === "#/rbac") return user ? "rbac" : "intro";
+  // 凭据：签入即可读清单；明文由后端按本机 owner 再判一次，匿名深链退回 intro。
+  if (path === "#/credentials") return user ? "credentials" : "intro";
   // 平台基础层（facet-infra-observability）：签入后可读六层快照；匿名深链退回 intro。
   if (path === "#/infra") return user ? "infra" : "intro";
   // 对外入口（cross-machine-expose）：签入后可管理机器/服务/grant；匿名深链退回 intro。
@@ -1574,6 +1580,7 @@ export function App() {
           {view === "dashboardBoard" && <BoardWorkbenchView />}
           {view === "workbenchSpec" && <WorkbenchSpecView />}
           {view === "rbac" && <RbacView />}
+          {view === "credentials" && <CredentialsView />}
           {view === "infra" && <InfraView />}
           {view === "expose" && <ExposeView />}
           {view === "comm" && (

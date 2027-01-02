@@ -1,6 +1,6 @@
 ---
 name: facet-install
-description: 装一个谦面（facet）市场功能集（pack）到当前 harness——技能、persona、MCP 引用落进 harness 的技能目录。当用户说装功能集/套件/pack、facet install、install a facet pack 时使用。
+description: 装一个 FACET（facet）市场功能集（pack）到当前 harness——技能、persona、MCP 引用落进 harness 的技能目录。当用户说装功能集/套件/pack、facet install、install a facet pack 时使用。
 allowed-tools: Bash(facet:*)
 license: MIT
 metadata:
@@ -8,7 +8,7 @@ metadata:
   version: "1.13.0"
 ---
 
-# 装一个谦面功能集（facet-install）
+# 装一个 FACET 功能集（facet-install）
 
 一个 **pack** = 内联技能 + persona 角色 + registry MCP 引用。装它就把这些落进你当前 harness 的技能目录，之后的会话就能用。
 

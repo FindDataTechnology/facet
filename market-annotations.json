@@ -889,7 +889,7 @@
        },
        "ja": {
         "name": "市場目録を閲覧",
-        "summary": "謙面市場のパック目録を閲覧し、現在有効なバージョンの一覧を返します。"
+        "summary": "FACET 市場のパック目録を閲覧し、現在有効なバージョンの一覧を返します。"
        },
        "zh": {
         "name": "浏览市场目录",
@@ -943,7 +943,7 @@
        },
        "ja": {
         "name": "パックを公開",
-        "summary": "パックを謙面市場へ公開します。書き込み操作であり、公開結果を返します。"
+        "summary": "パックをFACET 市場へ公開します。書き込み操作であり、公開結果を返します。"
        },
        "zh": {
         "name": "发布市场包",
@@ -18755,12 +18755,12 @@
       "whenToUse": "Pour produire une narration, des visuels, une vidéo courte ou une couverture et récupérer les actifs."
      },
      "ja": {
-      "name": "萬星ジェネレーション",
+      "name": "万星ジェネレーション",
       "summary": "音声・画像・動画・カバーの生成ジョブを投入し、状態を確認。資産ストアとモデル・音声の一覧も提供します。",
       "whenToUse": "ナレーション、画像、短尺動画、カバーを生成して成果物を受け取りたいとき。"
      },
      "zh": {
-      "name": "萬星生成",
+      "name": "万星生成",
       "summary": "语音、图像、视频与封面的生成任务提交与状态查询，附资产库与模型音色目录。",
       "whenToUse": "需要生成配音、配图、短视频或封面并取回产物时。"
      }
@@ -19443,14 +19443,14 @@
       "whenToUse": "Pour gérer des agents Wanxing, voir qui peut les appeler ou lancer un tour."
      },
      "ja": {
-      "name": "萬星エージェント操作",
-      "summary": "萬星のエージェント目録の閲覧とカード取得、呼び出し元の管理、停止・再開、1 回の対話ターンの実行を行います。",
-      "whenToUse": "萬星のエージェント管理、呼び出し権限の確認、ターンの実行を行うとき。"
+      "name": "万星エージェント操作",
+      "summary": "万星のエージェント目録の閲覧とカード取得、呼び出し元の管理、停止・再開、1 回の対話ターンの実行を行います。",
+      "whenToUse": "万星のエージェント管理、呼び出し権限の確認、ターンの実行を行うとき。"
      },
      "zh": {
-      "name": "萬星智能体操作",
-      "summary": "萬星智能体目录的浏览与名片读取，调用方管理、启停，以及发起一次对话回合。",
-      "whenToUse": "管理萬星上的智能体、查看谁能调用，或直接发起一次回合时。"
+      "name": "万星智能体操作",
+      "summary": "万星智能体目录的浏览与名片读取，调用方管理、启停，以及发起一次对话回合。",
+      "whenToUse": "管理万星上的智能体、查看谁能调用，或直接发起一次回合时。"
      }
     },
     "provenance": {
@@ -24498,7 +24498,7 @@
      },
      "zh": {
       "name": "能力语料库",
-      "summary": "能力语料：介绍 FACET 在架垂类、萬星服务形态，以及能拿来做什么。"
+      "summary": "能力语料：介绍 FACET 在架垂类、万星服务形态，以及能拿来做什么。"
      }
     },
     "provenance": {
@@ -26637,7 +26637,7 @@
      },
      "zh": {
       "name": "多平台扫码登录",
-      "summary": "萬星 VAAS 登录管理:支持 6 个视频平台与 11 个文章平台的扫码登录,登录状态保存在用户本机。"
+      "summary": "万星 VAAS 登录管理:支持 6 个视频平台与 11 个文章平台的扫码登录,登录状态保存在用户本机。"
      }
     },
     "provenance": {
@@ -26699,7 +26699,7 @@
      },
      "zh": {
       "name": "云端素材拉取",
-      "summary": "将租户自有的萬星 VAAS 云端素材拉取到本地发布目录。"
+      "summary": "将租户自有的万星 VAAS 云端素材拉取到本地发布目录。"
      }
     },
     "provenance": {
@@ -31666,12 +31666,12 @@
       "summary": "La ligne Wanxing : des personnes reliées par leurs propres agents, qui collectent et collaborent de façon autonome. FindDataRouter est la première étoile."
      },
      "ja": {
-      "name": "萬星スペシャリスト",
-      "summary": "萬星ライン。人と人が各自のエージェントを介してつながり、自律的に情報を集め協働します。FindDataRouter が最初の星です。"
+      "name": "万星スペシャリスト",
+      "summary": "万星ライン。人と人が各自のエージェントを介してつながり、自律的に情報を集め協働します。FindDataRouter が最初の星です。"
      },
      "zh": {
-      "name": "萬星专家",
-      "summary": "萬星产品线：人与人经由各自的智能体相连，自主采集信息、深度协作；FindDataRouter 是第一颗星。"
+      "name": "万星专家",
+      "summary": "万星产品线：人与人经由各自的智能体相连，自主采集信息、深度协作；FindDataRouter 是第一颗星。"
      }
     },
     "provenance": {
@@ -31700,8 +31700,8 @@
       "summary": "La ligne Facet : mille visages, chacun construit ses propres flux IA de texte et de données, en partant de la plateforme DAAS."
      },
      "ja": {
-      "name": "謙面スペシャリスト",
-      "summary": "謙面ライン。千人が千通りに、自分のテキストとデータの AI ワークフローを組みます。DAAS プラットフォームから始まります。"
+      "name": "FACET スペシャリスト",
+      "summary": "FACET ライン。千人が千通りに、自分のテキストとデータの AI ワークフローを組みます。DAAS プラットフォームから始まります。"
      },
      "zh": {
       "name": "FACET 专家",
@@ -32176,12 +32176,12 @@
       "summary": "Planificateur de missions Wanxing : consomme le contrat de dispatch de la face de définition des tâches. Un objectif d'une ligne devient un plan porté par une machine à états."
      },
      "ja": {
-      "name": "萬星プランナー",
-      "summary": "萬星のミッションプランナー。タスク定義面のディスパッチ契約を消費し、一行の目標を状態機械が運ぶ分解計画に変えます。"
+      "name": "万星プランナー",
+      "summary": "万星のミッションプランナー。タスク定義面のディスパッチ契約を消費し、一行の目標を状態機械が運ぶ分解計画に変えます。"
      },
      "zh": {
-      "name": "萬星 Planner",
-      "summary": "萬星 Planner · Mission Planner · M2 任务拆解执行体：消费任务定义面的派发契约——一句话目标 → 拆解计划（search_agents 实查步骤 agent）→ 按状态机串行驱动步骤 → 终态报告与通知。节奏自巡检驱动多回合推进。"
+      "name": "万星 Planner",
+      "summary": "万星 Planner · Mission Planner · M2 任务拆解执行体：消费任务定义面的派发契约——一句话目标 → 拆解计划（search_agents 实查步骤 agent）→ 按状态机串行驱动步骤 → 终态报告与通知。节奏自巡检驱动多回合推进。"
      }
     },
     "provenance": {

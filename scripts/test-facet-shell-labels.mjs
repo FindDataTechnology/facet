@@ -46,10 +46,10 @@ const ZH_ENTRIES = {
   // 2026-11-22: the material catalog entry (2d5c0f19a, "one material catalog, six
   // species") added a shell entry; the decided set predated it.
   catalog: "素材目录",
-  // 2026-11-29: 谦面/壹座 接入领域方案页（与官网 /domains 同源）加了这一格。
+  // 2026-11-29: FACET/壹座 接入领域方案页（与官网 /domains 同源）加了这一格。
   // 五语都已就位（Domains/Dominios/Domaines/領域）；这里补的是断言，不是文案。
   domains: "能力域",
-  // 2026-12-07: CO/EJ added recruitment entry for 谦面招聘投递页; all five locales in sync.
+  // 2026-12-07: CO/EJ added recruitment entry for FACET 招聘投递页; all five locales in sync.
   recruitment: "招聘投递",
   // 2026-12-19: add-facet-pack-dashboard-ia 的 mine 子视图标题（#/packs?view=mine）
   // 需要一个 entries 键；五语已就位（My charts / マイチャート / Mis gráficos /

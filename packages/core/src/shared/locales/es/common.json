@@ -2351,7 +2351,8 @@
       "comm": "Centro de comunicación",
       "infra": "Observabilidad de ejecución",
       "expose": "Acceso externo",
-      "home": "Espacio de trabajo"
+      "home": "Espacio de trabajo",
+      "credentials": "Credenciales"
     },
     "account": {
       "menuLabel": "Cuenta",

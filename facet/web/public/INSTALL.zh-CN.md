@@ -62,7 +62,7 @@ npx -y @finddatatechnology/facet@0.5.10 list --limit 6
 Facet catalog · https://facet.finddatatech.cloud
 
 0J-_Tt1Zb88ZlTLoQcgwRA  v1  模型训练工作台 · facet
-    FACET 模型飞轮的 pack 自带工作台：一页看清 17 个领域走到哪一步…
+ FACET 模型飞轮的 pack 自带工作台：一页看清 17 个领域走到哪一步…
 fHSGscAwbnzV3F83J2giPg  v1  模型训练 · tool
     面向企业与个人训练专属决策模型的交付 Pack…
 
@@ -151,7 +151,7 @@ npx -y @finddatatechnology/facet@0.5.10 list --limit 100
 |---|---|---|
 | 壹座 · 智能体团队 | 13 | 多岗团队模板：内容流水线、客服班组、投研晨会、官网内容团队… |
 | toolkit | 8 | 单领域工具箱：数据本体、电商店面、营销信号、壹座建队验收… |
-| 千面 · 业务流 | 6 | 内容制作岗位包、文本引擎、模型训练工作台、谦面工作台… |
+| 千面 · 业务流 | 6 | 内容制作岗位包、文本引擎、模型训练工作台、FACET 工作台… |
 | 柏讯 · 数据与情报 | 6 | 取数 / 商业分析 / 策略事件 / 舆情风险 / 模拟交易 |
 | 识律 · 法律智能 | 3 | 法律自助、法律工作台、识律控制台伴随助手 |
 | 未标线 + agent + tool | 14 | Builder 建队队、分身工坊、寻数分身、团队架构师、模型训练… |
@@ -301,7 +301,7 @@ $F pack deps DydB2cal-M9l91IMJYHshA     # 柏讯 · 模拟交易工作台
 规模感（2027-01-02 实测，目录 50 个包、成功解析 49 个）：
 
 - **22 个是纯技能包**，零基座。所以「用 FACET 就一定要装一堆基础设施」这个说法只对一部分包成立——起步三件套（4.3）就属于这 22 个。
-- 27 个带 MCP，共 74 条引用：**62 条是远端工具面**（靠键进场，客户侧零部署）、**11 条是平台内建服务**（`fd-memory` / `model-training` / `pack-author` / `fleet-architect` / `steward` / `actions` / `blueprint-author`）、1 条解析不出来（谦面工作台的 `airegistry-tools`）。
+- 27 个带 MCP，共 74 条引用：**62 条是远端工具面**（靠键进场，客户侧零部署）、**11 条是平台内建服务**（`fd-memory` / `model-training` / `pack-author` / `fleet-architect` / `steward` / `actions` / `blueprint-author`）、1 条解析不出来（FACET 工作台的 `airegistry-tools`）。
 - 落到包上：依赖平台内建服务的只有 5 个——模型训练、智能体作者（官方种子）、团队架构师（官方种子）、团队主理人（官方种子）、蓝图构造师。这 5 个的共同点是**它们要读写平台状态**（记忆、蓝图、团队、市场），不是单纯调用数据。
 
 所以顺序应该是：**先 `pack deps` 看一眼，再决定装不装、要不要起基座**。反过来（先把一整套基座起来再想用哪个包）是浪费——这也是 4.3 只让你先装一个包的原因。

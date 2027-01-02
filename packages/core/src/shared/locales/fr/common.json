@@ -2351,7 +2351,8 @@
       "comm": "Centre d'échanges",
       "infra": "Observabilité d’exécution",
       "expose": "Accès externe",
-      "home": "Espace de travail"
+      "home": "Espace de travail",
+      "credentials": "Identifiants"
     },
     "account": {
       "menuLabel": "Compte",

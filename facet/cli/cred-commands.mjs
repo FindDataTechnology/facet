@@ -599,12 +599,24 @@ export async function credMain(argv, opts = {}) {
 
 // 直接运行判定：Windows 上 new URL(...).pathname 会带前导斜杠并且分隔符是 /，
 // 直接用它会永远判不等（脚本静默不执行）——统一用 fileURLToPath，win32 下忽略大小写。
+// 还有一处更隐蔽的静默不执行：argv[1] 走的是调用路径，import.meta.url 已被 node 解析成
+// realpath，两者在"经过符号链接的运行时目录"（macOS 的 /tmp→/private/tmp、Linux 的
+// ~/.facet/runtime/current）上不相等 → isMain 为 false，命令什么都不做却退出码 0。
+// 所以两边都先 realpath 再比。
 function isDirectRun() {
   const self = fileURLToPath(import.meta.url);
   const argv1 = process.argv[1];
   if (!argv1) return false;
-  const a = path.resolve(argv1);
-  const b = path.resolve(self);
+  const norm = (p) => {
+    const abs = path.resolve(p);
+    try {
+      return fs.realpathSync(abs);
+    } catch {
+      return abs;
+    }
+  };
+  const a = norm(argv1);
+  const b = norm(self);
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 const isMain = isDirectRun();

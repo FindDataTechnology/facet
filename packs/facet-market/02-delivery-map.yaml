@@ -8,7 +8,7 @@ slot: "delivery-map"
 project: "facet-market"
 rev: 2
 updated: "2026-12-28"
-eyebrow: "领域解决方案 · 谦面 FACET / facet"
+eyebrow: "领域解决方案 · FACET / facet"
 title: "FACET · Multi-Harness × Multi-Agent 编排与长期协作 · 产品交付图"
 sub: "从目标/工作卡出发：按目标、岗位、权限与预算装配最小充分能力集 → 交给任意已安装 harness/agent 执行 → 独立验证与证据归因 → 工作叙事与同源上下文包交付；市场只是供给入口面。\n主链路：目标与工作卡 → 能力装配 → Harness 执行与独立验证 → 叙事与交付 → 边界异常；状态枚举全部命中 05 口径表。"
 inputs:

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# ── Facet-only image（谦面独立镜像） ──────────────────────────────────────────
+# ── Facet-only image（FACET 独立镜像） ──────────────────────────────────────────
 #
 # 背景：facet 一直是 platform 同片的「第二个角色」（`node facet/index.js`，见
 # Dockerfile 头注）。代价是市场面每滚一次都要捎上平台的全部负重：/opt/dsh

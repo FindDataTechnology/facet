@@ -7,7 +7,7 @@ slot: "delivery-map"
 project: "constellation-video-creation"
 rev: 1
 updated: "2026-12-28"
-eyebrow: "领域解决方案 · 萬星 Constellation / constellation"
+eyebrow: "领域解决方案 · 万星 Constellation / constellation"
 title: "视频创作 · 产品交付图"
 sub: "一句话意图变一段真实渲染的视频：剧本→分镜→生成提示词的结构化路径全程可见， 出片取回的是真产物而非占位符。\n主链路：入口 → 能力装配 → 执行取证 → 交付 → 边界异常；状态枚举全部命中 05 口径表。"
 inputs:
@@ -45,7 +45,7 @@ stations:
     command: "packs 1 / MCP 1 / tools 24"
     desc: "agent 调用该领域登记的工具"
     outputs:
-      - "packs：萬星 · 本地内容发布套件"
+      - "packs：万星 · 本地内容发布套件"
       - "MCP：vaas-wanxing"
       - "工具数：24"
     exits:

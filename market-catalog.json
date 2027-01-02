@@ -552,7 +552,7 @@
     {
       "name": "wanxing-ops-mcp",
       "displayName": "wanxing-ops-mcp",
-      "description": "萬星舰队操作 MCP（C2）：公开目录/AgentCard/允许清单/启停 7 调用型（平台令牌用户委托）+A2A 回合（caller key 计费门）；回执不冒充结果",
+      "description": "万星舰队操作 MCP（C2）：公开目录/AgentCard/允许清单/启停 7 调用型（平台令牌用户委托）+A2A 回合（caller key 计费门）；回执不冒充结果",
       "category": "Catalog",
       "icon": "box",
       "configTemplate": {

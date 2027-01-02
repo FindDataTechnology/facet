@@ -24,6 +24,7 @@ export type NavTarget =
   | "infra"
   | "expose"
   | "rbac"
+  | "credentials"
   | "comm"
   | "mine"
   | "curate"
@@ -89,6 +90,8 @@ export function consoleNav(signedIn: boolean): NavEntry[] {
     entry("infra", "facetShell.entries.infra", "#/infra"),
     entry("expose", "facetShell.entries.expose", "#/expose"),
     entry("rbac", "facetShell.entries.rbac", "#/rbac"),
+    // 凭据（credential ability）：清单是元数据面，明文要本机 owner 确认+用途。
+    entry("credentials", "facetShell.entries.credentials", "#/credentials"),
     entry("comm", "facetShell.entries.comm", "#/comm"),
   ];
 }
@@ -119,6 +122,8 @@ const ACTIVE_BY_VIEW: Record<string, NavTarget> = {
   infra: "infra",
   expose: "expose",
   rbac: "rbac",
+  // 凭据与权限同属治理面；它是独立一页（明文读取有独立的审批门）。
+  credentials: "credentials",
   comm: "comm",
   // 账号菜单里的个人页（我的方案 / 我的发布 / 设置）不点亮主行/控制台。
 };

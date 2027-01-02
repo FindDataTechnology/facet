@@ -211,7 +211,7 @@ revHistory:
 history:
   - version: 1
     date: "2026-12-28"
-    note: "首版（横向覆盖扩展）：谦面（Facet · 智能体市场）（canonical facet）；仅依据 facet-market 蓝图 v4 与目录快照；已被 v2 纠偏取代"
+    note: "首版（横向覆盖扩展）：FACET（Facet · 智能体市场）（canonical facet）；仅依据 facet-market 蓝图 v4 与目录快照；已被 v2 纠偏取代"
   - version: 2
     date: "2026-12-28"
     note: "领域纠偏：按 sources/research/facet.md 重写为 FACET · Multi-Harness × Multi-Agent 编排与长期协作平台；市场降为供给入口面"
