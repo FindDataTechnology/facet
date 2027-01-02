@@ -22,6 +22,7 @@ import { attributeSample, normalizeMeteringSample, recomputeUsage } from "../lib
 import { mintAbilityToken, summarizeAbilityToken } from "../lib/ability-access-token.js";
 import { subjectOf } from "./ability-call-routes.js";
 import { buildCloudCatalog } from "../lib/ability-cloud-catalog.js";
+import { buildAbilityCloudSelf } from "../lib/ability-cloud-self.js";
 
 const BASE = "/api/abilities/cloud-access";
 
@@ -321,6 +322,33 @@ export function registerAbilityCloudAccessRoutes(app, { store, resolveUser, auth
     const samples = await Promise.resolve(store.listMeteringSamples({ subject: ctx.subject }));
     const report = recomputeUsage(samples);
     return res.json({ ok: true, report });
+  });
+
+  // ── 自助面：我有什么、用了多少、还剩多少 ─────────────────────────────────
+  // 这是客户侧第一次能自己回答"我这套云端能力现在什么状态"，不必找我方运维。
+  // 只读本主体的行（subject 强制取自已认证身份），不跨租户聚合。
+  app.get(`${BASE}/self`, async (req, res) => {
+    const ctx = await gate(req, res, "read", "ability-cloud-access:self");
+    if (!ctx) return undefined;
+    const devices = (await Promise.resolve(store.listDevices?.({ subject: ctx.subject }))) ?? [];
+    const grants = (await Promise.resolve(store.listGrants({ subject: ctx.subject }))) ?? [];
+    const usageCache = new Map();
+    const usageOf = (abilityId) => {
+      if (!usageCache.has(abilityId)) {
+        usageCache.set(abilityId, store.getUsage({ subject: ctx.subject, abilityId }) ?? null);
+      }
+      return usageCache.get(abilityId);
+    };
+    const self = buildAbilityCloudSelf({
+      subject: ctx.subject,
+      hostProfileId: hostProfileId ?? null,
+      devices,
+      grants,
+      usageOf,
+      now: now(),
+    });
+    res.setHeader("cache-control", "no-store");
+    return res.json({ ok: true, self });
   });
 
   // ── 裁决一次调用 ──────────────────────────────────────────────────────────

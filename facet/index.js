@@ -115,6 +115,7 @@ import { boardSkillOps } from "../lib/board-ops.js";
 import { createAbilityCallStore } from "../lib/ability-call-store.js";
 import { createMemoryCloudAccessStore, createPgCloudAccessStore } from "../lib/ability-cloud-access-store.js";
 import { createAbilityWakeExecutor, createProcessWakeRunner } from "../lib/ability-wake-executor.js";
+import { hostedVersionsFrom } from "../lib/ability-cloud-catalog.js";
 import { createPodWakeRunner, createWorkerWakeRunner } from "../lib/ability-worker-runner.js";
 import { createDashboardAuthorizer } from "./dashboard-rbac.js";
 import { registerWorkbenchSpecRoutes } from "./workbench-spec-routes.js";
@@ -694,18 +695,9 @@ registerAbilityCloudAccessRoutes(app, {
   authorizer: rbacStore ? createDashboardAuthorizer({ store: rbacStore, channel: "facet-cloud-access" }) : null,
   wake: abilityWake,
   // 目录：只列"云端真能承担"的能力 = 有版本、且 manifest 声明了驻留档；服务面声明自洽。
-  listHosted: abilityStore
-    ? () =>
-        abilityStore
-          .listAbilities()
-          .filter((a) => !a.deprecated)
-          .map((a) => {
-            const version = a.stableVersion ?? a.latestVersion;
-            const row = version ? abilityStore.getVersion(a.id, version) : null;
-            return row ? { abilityId: row.abilityId, version: row.version, digest: row.digest, manifest: row.manifest } : null;
-          })
-          .filter(Boolean)
-    : null,
+  // 取数口径在 lib/ability-cloud-catalog.js 的 hostedVersionsFrom 里（纯函数，可单测）：
+  // "上架成功 ≠ 云端承担"，目录只列声明了驻留档的稳定版。
+  listHosted: hostedVersionsFrom(abilityStore),
 });
 // Personal workbench (per-principal overlay + team-template publish gate).
 registerWorkbenchRoutes(app, {

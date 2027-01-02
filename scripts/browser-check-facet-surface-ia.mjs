@@ -1,6 +1,6 @@
 // 真浏览器验收 FACET 可见面 IA 重排（2027-01-02）：
 //   首页能力口径 45（不是 73）→ 能力域 45 已发布 + 73 规划 → 建设看板不再 45/73 →
-//   #/chat 执行设置默认折叠 → 主行四门 / 控制台五项。
+//   #/chat 执行设置默认折叠 → 主行四门 / 控制台六项。
 // 复跑：node scripts/browser-check-facet-surface-ia.mjs（默认 3155；可 FACET_BASE=... 覆盖）
 // 本机没有 chromium_headless_shell，显式走本地 Chrome（channel: "chrome"）。
 import { chromium } from "playwright";
@@ -71,14 +71,14 @@ try {
   assert((await page.getByTestId("acp-open-classic").isVisible()), "展开后经典 dsh 入口可见");
   await page.screenshot({ path: SHOT_CHAT });
 
-  // 5) 主行四门 + 控制台五项
+  // 5) 主行四门 + 控制台六项
   await page.goto(`${BASE}/#/home`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-testid="facet-tabs"]', { timeout: 20000 });
   const labels = (await page.locator('[data-testid="facet-tabs"] button').allInnerTexts()).map((s) => s.trim()).filter(Boolean);
   assert(JSON.stringify(labels.slice(0, 4)) === JSON.stringify(["工作台", "对话", "能力", "方案"]), `主行四门（${labels.join(" | ")}）`);
   await page.getByTestId("facet-nav-console").click();
   const consoleItems = await page.locator('[data-testid="facet-nav-console-panel"] [role="menuitem"]').allInnerTexts();
-  assert(consoleItems.length === 5, `控制台菜单 5 项（${consoleItems.map((s) => s.trim()).join(" / ")}）`);
+  assert(consoleItems.length === 6, `控制台菜单 6 项（${consoleItems.map((s) => s.trim()).join(" / ")}）`);
 
   assert(pageErrors.length === 0, `无页面异常（${pageErrors.length}）`);
   console.log(`ALL PASS (${passed} checks)`);

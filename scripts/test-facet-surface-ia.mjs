@@ -1,5 +1,5 @@
 // FACET 可见面 IA 重排（2027-01-02）单源契约回归：
-//   - 使用面四门（工作台/对话/能力/方案），控制台五项（tide/infra/expose/rbac/comm）；
+//   - 使用面四门（工作台/对话/能力/方案），控制台六项（tide/infra/expose/rbac/credentials/comm）；
 //   - 旧 hash（catalog/objects/studio/fleets/mcp）有兼容跳转，不产生死链；
 //   - 五语 locale 无 dotted 字面 key，方案/能力域/运行观测/Tide 构建等改名已落到嵌套键；
 //   - 能力域与建设看板只认版本化注册表的已发布 Ability，不再用 73 条领域声明冒充已发布；
@@ -19,7 +19,7 @@ const board = read("packages/core/src/shared/components/domain/AbilityPortfolioB
 const chat = read("facet/web/src/AcpChatView.tsx");
 const chatFlat = chat.replace(/\s+/g, " ");
 
-// 1) 主行四门 + 控制台五项
+// 1) 主行四门 + 控制台六项
 const primary = nav.match(/export function primaryNav[\s\S]*?\n}/)?.[0] ?? "";
 assert.match(primary, /const chat = entry\("chat", "nav\.chat", "#\/chat"\);/);
 assert.match(primary, /const abilities = entry\("abilities", "facetNav\.abilities", "#\/abilities"/);
@@ -28,7 +28,8 @@ assert.match(primary, /if \(!signedIn\) return \[chat, abilities, solutions\];/)
 assert.match(primary, /return \[\s*entry\("home", "facetShell\.entries\.home", HOME_HASH\),\s*chat,\s*abilities,\s*solutions,\s*\];/);
 assert.equal((primary.match(/entry\("home"/g) ?? []).length, 1, "主行只有一个工作台入口");
 const consoleFn = nav.match(/export function consoleNav[\s\S]*?\n}/)?.[0] ?? "";
-assert.match(consoleFn, /return \[\s*entry\("tide"[\s\S]*?entry\("infra"[\s\S]*?entry\("expose"[\s\S]*?entry\("rbac"[\s\S]*?entry\("comm"[\s\S]*?\];/);
+assert.match(consoleFn, /return \[\s*entry\("tide"[\s\S]*?entry\("infra"[\s\S]*?entry\("expose"[\s\S]*?entry\("rbac"[\s\S]*?entry\("credentials"[\s\S]*?entry\("comm"[\s\S]*?\];/);
+assert.equal((consoleFn.match(/entry\("/g) ?? []).length, 6, "控制台菜单应有 6 项（含凭据）");
 for (const gone of ["studio", "fleets", "mine", "settings"]) {
   assert.equal(new RegExp(`entry\\("${gone}"`).test(consoleFn), false, `控制台不应再有 ${gone} 入口`);
 }
