@@ -112,7 +112,7 @@ import { boardSkillOps } from "../lib/board-ops.js";
 import { createAbilityCallStore } from "../lib/ability-call-store.js";
 import { createMemoryCloudAccessStore, createPgCloudAccessStore } from "../lib/ability-cloud-access-store.js";
 import { createAbilityWakeExecutor, createProcessWakeRunner } from "../lib/ability-wake-executor.js";
-import { createWorkerWakeRunner } from "../lib/ability-worker-runner.js";
+import { createPodWakeRunner, createWorkerWakeRunner } from "../lib/ability-worker-runner.js";
 import { createDashboardAuthorizer } from "./dashboard-rbac.js";
 import { registerWorkbenchSpecRoutes } from "./workbench-spec-routes.js";
 import { registerConnectorDashboardRoutes } from "./connector-dashboard-routes.js";
@@ -618,12 +618,31 @@ const cloudAccessStore = rbacPool
 if (!rbacPool) console.warn("[ability-cloud-access] 未配置 PG：设备/授权/用量只在内存里，重启即丢");
 // 按需唤醒执行器：默认关（FACET_ABILITY_WAKE=1 才开）。开了也不是"常驻池"——
 // 槽位只在被调用时起，idle 到点由路由侧 sweep 真停；runner 可换 pod/沙箱而不改契约。
-// runner 二选一：给了 FACET_ABILITY_WORKER（worker 脚本路径）就用真可执行通道，
-// 否则退回只起进程的 runner——后者支持 wake 但不支持 invoke，/invoke 会明说 503 unsupported，
-// 不会假装执行过。
-const abilityWakeRunner = process.env.FACET_ABILITY_WORKER
-  ? createWorkerWakeRunner({ script: process.env.FACET_ABILITY_WORKER, spawn })
-  : createProcessWakeRunner({ spawn });
+// runner 三档，都实现同一个 ability-worker-runner/1 契约（换通道不改调用方）：
+//   1. FACET_ABILITY_POD 给了目标 pod → `kubectl exec -i` 进 pod 跑 worker（云端托管形态，
+//      进程活在 pod 的 cgroup 里，pod 回收即结束，不占宿主常驻）；
+//   2. FACET_ABILITY_WORKER 给了脚本路径 → 本机子进程跑同一个 worker（单机自托管）；
+//   3. 都没有 → 只起进程的 runner：支持 wake 但不支持 invoke，/invoke 会明说 503 unsupported，
+//      不会假装执行过。
+const abilityPodTarget = process.env.FACET_ABILITY_POD || "";
+const abilityWakeRunner = abilityPodTarget
+  ? createPodWakeRunner({
+      pod: abilityPodTarget,
+      namespace: process.env.FACET_ABILITY_POD_NS || null,
+      context: process.env.FACET_ABILITY_KUBE_CONTEXT || null,
+      container: process.env.FACET_ABILITY_POD_CONTAINER || null,
+      script: process.env.FACET_ABILITY_WORKER || "/app/ability-worker.mjs",
+      spawn,
+      timeoutMs: Number(process.env.FACET_ABILITY_WORKER_TIMEOUT_MS || 0) || 30_000,
+    })
+  : process.env.FACET_ABILITY_WORKER
+    ? createWorkerWakeRunner({
+        script: process.env.FACET_ABILITY_WORKER,
+        spawn,
+        timeoutMs: Number(process.env.FACET_ABILITY_WORKER_TIMEOUT_MS || 0) || 15_000,
+      })
+    : createProcessWakeRunner({ spawn });
+if (abilityPodTarget) console.log(`[ability-cloud-access] runner=pod ${abilityPodTarget}${process.env.FACET_ABILITY_POD_NS ? `@${process.env.FACET_ABILITY_POD_NS}` : ""}`);
 const abilityWake = process.env.FACET_ABILITY_WAKE === "1"
   ? createAbilityWakeExecutor({
       runner: abilityWakeRunner,
