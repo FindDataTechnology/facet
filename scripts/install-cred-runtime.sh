@@ -34,7 +34,7 @@ mkdir -p "$RUNTIME_DIR/lib" "$RUNTIME_DIR/facet/cli" "$CRED_DIR" "$BIN_DIR"
 chmod 700 "$CRED_DIR" 2>/dev/null || true
 
 # 依赖闭包只有 4 个文件（含 rbac 裁决与条件求值），按原目录结构拷，避免两份实现漂移。
-for f in lib/credential-vault.js lib/rbac-decision.js lib/rbac-conditions.js facet/cli/cred-commands.mjs; do
+for f in lib/credential-vault.js lib/credential-fleet-mirror.js lib/rbac-decision.js lib/rbac-conditions.js facet/cli/cred-commands.mjs; do
   [ -f "$REPO_ROOT/$f" ] || { echo "缺文件：$REPO_ROOT/$f" >&2; exit 2; }
   cp "$REPO_ROOT/$f" "$RUNTIME_DIR/$f"
 done

@@ -102,6 +102,7 @@ import { createExposeCapability } from "./expose-capability.js";
 import { registerAgentMonitoringRoutes } from "./agent-monitoring.js";
 import { registerDomainOpsRoutes } from "../server/routes/domain-ops.js";
 import { registerRuntimeRoutes } from "./runtime-status.js";
+import { registerCredentialRoutes } from "./credential-routes.js";
 import { registerDashboardRoutes } from "./dashboard-routes.js";
 import { registerAbilityCallRoutes } from "./ability-call-routes.js";
 import { registerAbilityCloudAccessRoutes } from "./ability-cloud-access-routes.js";
@@ -491,6 +492,8 @@ const acpChatRbac = createAcpChatRbac({
 app.get("/api/health", (_req, res) => res.json(healthPayload()));
 // 本地 runtime 状态读面（仅有 FACET_RUNTIME_DIR 时存在）：人看 /runtime，智能体读 /api/runtime/status。
 registerRuntimeRoutes(app);
+// 凭据能力读面：人看 /credentials，机器读 /api/credentials，明文走 owner 审批（us-credentials-web-face）。
+registerCredentialRoutes(app, { resolveUser });
 // Agent/Pack 监控读面（匿名只读聚合）与本地事件写面：先注册，运行时也注入 ACP 对话回合。
 const agentMonitoring = registerAgentMonitoringRoutes(app, { dataRoot: DATA_ROOT, resolveUser });
 // FACET 自身的领域 solution-ops 读面（匿名、只读、仅聚合计数），挂在 RBAC 闸之前。

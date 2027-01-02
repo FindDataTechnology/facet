@@ -1,4 +1,4 @@
-# facet-guide（谦面使用指南）
+# facet-guide（FACET 使用指南）
 
 随包分发的六个技能（五个动词技能 + facet-core），教任何 harness 里的 AI 用 facet：装包、连 MCP、跑本地会话、选 harness、跨机对外入口（facet expose），以及不开看板直接用 Facet Core。
 

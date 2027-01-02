@@ -25,6 +25,8 @@ import {
   reportBodyHash,
   bodyHashOf,
 } from "../lib/node-identity.js";
+import { cadenceAdvisory } from "../lib/ops-cadence.js";
+import { filterChangedEvents } from "../lib/ops-dedup.js";
 
 const HOME = process.env.FACET_HOME || os.homedir();
 const STATE_DIR = path.join(HOME, ".facet", "ops-agent", "nodes");
@@ -302,11 +304,19 @@ async function cmdOnce({ url, "node-id": nodeFlag }) {
   if (!state) throw new Error(`没有 ${nodeId} 的本地状态，先 enroll`);
   state = await maybeRotate({ nodeId, state, url });
   const privateKey = crypto.createPrivateKey(state.privateKeyPem);
-  const events = collect();
+  const collected = collect();
+  // 去抖：心跳每轮都带（「我在」），磁盘/服务只在相对上一轮变化时带（不往账本灌重复观测）。
+  const { events, fingerprints, dropped } = filterChangedEvents(collected, state.eventFingerprints);
+  if (dropped > 0) console.error(`[ops-agent] 去抖：${dropped} 条与上一轮一致的观测事件未重复上报`);
   const bodyHash = reportBodyHash({ nodeId, events });
   const proof = buildProof({ privateKey, method: "POST", path: "/api/ops/report", bodyHash });
   const out = await post(`${url}/api/ops/report`, { nodeId, credential: state.credential, proof, bodyHash, events });
+  if (out.body?.ok) saveState(nodeId, { ...state, eventFingerprints: fingerprints });
   console.log(JSON.stringify({ status: out.status, ok: Boolean(out.body?.ok), accepted: out.body?.accepted, code: out.body?.code, events: events.length }));
+  // 上报周期自检：定时器周期是部署时定的，陈旧阈值是平台定的，两者没对齐会让活着的机器周期性地被判离线。
+  // 这里只告警不阻断——上报本身永远是第一位的。
+  const cadence = cadenceAdvisory({ intervalSec: process.env.OPS_INTERVAL_SEC ?? null });
+  if (!cadence.ok) console.error(`[ops-agent] cadence ${cadence.level}: ${cadence.message}`);
   // 上报的响应顺带带回待执行动作：动作只有一个入口，机器不需要另开常驻轮询。
   const pending = Array.isArray(out.body?.pendingActions) ? out.body.pendingActions : [];
   for (const action of pending) {

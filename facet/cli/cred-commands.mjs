@@ -3,6 +3,7 @@
 // 任何会话/节点要用凭据都走这里，不再翻 ~/.ssh 或 secrets/*.json。
 
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,10 +14,18 @@ import {
   vaultStatus,
   resolvePrincipal,
   sessionHint,
+  decideCredential,
+  loadPolicies,
   ENTRY_KINDS,
 } from "../../lib/credential-vault.js";
+import {
+  generateNodeKeypair,
+  createFleetMirror,
+  pgMirrorStore,
+  fingerprintOf,
+} from "../../lib/credential-fleet-mirror.js";
 
-const USAGE = `usage: facet cred <ls|get|resolve|env|ssh|set|rotate|rm|audit|doctor|init> [options]
+const USAGE = `usage: facet cred <ls|get|resolve|env|ssh|set|rotate|rm|audit|doctor|init|mirror> [options]
 
   ls [--for-host <h>] [--project <p>] [--space <s>] [--json]
        只列元数据（id/kind/label/scope/rotatedAt），永不输出明文
@@ -37,12 +46,20 @@ const USAGE = `usage: facet cred <ls|get|resolve|env|ssh|set|rotate|rm|audit|doc
        报运行时/身份/策略来源/条目数；缺运行时退出码 3
   init
        建空 vault + 主密钥（装能力的最后一步，不写任何凭据）
+  mirror init [--note <t>]
+       生成节点密钥对（私钥只留本机）并把公钥登记进 fleet
+  mirror status [--json]
+  mirror push [--id <i,..>] [--dry-run] [--json]
+       把本机凭据密文镜像给 RBAC 放行的节点（每条只包给可读的节点）
+  mirror pull [--id <i,..>] [--dry-run] [--json]
+       把镜像给本节点的条目录回本机 vault（用本机私钥解包裹）
 
-  写操作（set/rotate/rm）只给本机人类 owner。agent 会话要写必须显式
-  --as-owner <本机用户名>，会以 owner 身份执行并在审计里记 escalatedBy。
+  写操作（set/rotate/rm）与 mirror push/pull 只给本机人类 owner。agent 会话要动
+  必须显式 --as-owner <本机用户名>，会以 owner 身份执行并在审计里记 escalatedBy。
 
 env: FACET_CRED_DIR / FACET_CRED_KEY_FILE / FACET_CRED_PRINCIPAL / FACET_CRED_POLICY
-     FACET_RBAC_POLICIES_FILE / FACET_AGENT_ID / TIDE_SLOT_ID / FACET_SLOT_ID`;
+     FACET_RBAC_POLICIES_FILE / FACET_AGENT_ID / TIDE_SLOT_ID / FACET_SLOT_ID
+     FACET_NODE_ID / FACET_CRED_NODE_KEY / FACET_CRED_MIRROR_URL / FACET_CRED_PG_ROOT`;
 
 function parse(argv) {
   const out = { _: [], flags: {}, rest: [] };
@@ -83,6 +100,109 @@ function readSecret(flags) {
   return null;
 }
 
+// ── 机队镜像的本地件：节点密钥对（私钥只在本机文件里，不落库、不过网） ──
+function nodeKeyFile(env) {
+  return env.FACET_CRED_NODE_KEY
+    ? path.resolve(env.FACET_CRED_NODE_KEY)
+    : path.join(defaultVaultDir(env), "node-key.json");
+}
+
+function loadNodeKeys(env) {
+  const file = nodeKeyFile(env);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!parsed.privateKeyPem || !parsed.publicKeyPem) return null;
+    return { ...parsed, file, fingerprint: parsed.fingerprint ?? fingerprintOf(parsed.publicKeyPem) };
+  } catch {
+    return null;
+  }
+}
+
+function saveNodeKeys(env, keys) {
+  const file = nodeKeyFile(env);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const body = { schema: "credential-node-key/1", createdAt: new Date().toISOString(), ...keys };
+  fs.writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    /* windows 忽略 */
+  }
+  return file;
+}
+
+function nodeIdOf(env) {
+  const explicit = String(env.FACET_NODE_ID ?? "").trim();
+  if (explicit) return explicit;
+  try {
+    return os.hostname().toLowerCase();
+  } catch {
+    return "unknown-node";
+  }
+}
+
+/** pg 从哪个 node_modules 解析：装在外面的运行时（~/.facet/runtime）自己没有依赖，要显式给根。 */
+function resolvePg(env) {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const bases = [
+    env.FACET_CRED_PG_ROOT ? path.join(env.FACET_CRED_PG_ROOT, "package.json") : null,
+    path.join(repoRoot, "package.json"),
+    env.FACET_HOME ? path.join(env.FACET_HOME, "package.json") : null,
+    path.join(process.cwd(), "package.json"),
+  ].filter(Boolean);
+  for (const base of bases) {
+    try {
+      return createRequire(base)("pg");
+    } catch {
+      /* 换下一个 */
+    }
+  }
+  return null;
+}
+
+/** 镜像库地址：显式 env > 工作账本 env > vault 里的 cred-fleet-store。 */
+async function mirrorUrl(env, vault, ownerPrincipal) {
+  const explicit = [env.FACET_CRED_MIRROR_URL, env.FACET_WORK_STORE_URL].find((v) => typeof v === "string" && v.trim());
+  if (explicit) return explicit.trim();
+  if (!vault) return null;
+  const got = vault.reveal({ id: "cred-fleet-store", principal: ownerPrincipal, audit: false });
+  return got.ok ? got.secret.trim() : null;
+}
+
+async function openMirror({ env, vault, ownerPrincipal, out, err, json }) {
+  const keys = loadNodeKeys(env);
+  const url = await mirrorUrl(env, vault, ownerPrincipal);
+  if (!url) {
+    const hint = "设置 FACET_CRED_MIRROR_URL（fleet PG 连接串），或在 vault 里放 cred-fleet-store";
+    if (json) out.write(`${JSON.stringify({ ok: false, error: { code: "CRED_MIRROR_NO_URL", hint } }, null, 2)}\n`);
+    else err.write(`error: CRED_MIRROR_NO_URL ${hint}\n`);
+    return { error: 3 };
+  }
+  const pg = resolvePg(env);
+  if (!pg) {
+    const hint = "把 FACET_CRED_PG_ROOT 指向装了 pg 的目录（如 C:/facet），或在仓库里跑";
+    if (json) out.write(`${JSON.stringify({ ok: false, error: { code: "CRED_MIRROR_PG_UNAVAILABLE", hint } }, null, 2)}\n`);
+    else err.write(`error: CRED_MIRROR_PG_UNAVAILABLE ${hint}\n`);
+    return { error: 3 };
+  }
+  // 明确不走 TLS：fleet PG 的 pg_hba 对 TLS/非 TLS 两种连接映射到不同角色（TLS→fleetwork、
+  // 非 TLS→平台 owner），走哪条决定能不能用 credential_ability schema。显式固定一条，
+  // 避免"同一台机器不同 pg 版本默认值不同"造成飘忽的权限（2027-01-02 实测过这种飘忽）。
+  const pool = new pg.Pool({ connectionString: url, max: 2, ssl: false });
+  const store = pgMirrorStore({ query: (sql, params) => pool.query(sql, params) });
+  const policies = loadPolicies(env);
+  const mirror = createFleetMirror({
+    store,
+    vault,
+    keys,
+    nodeId: nodeIdOf(env),
+    ownerPrincipal,
+    decide: (request) => decideCredential(request, { env, policies }),
+  });
+  return { mirror, pool, close: () => pool.end().catch(() => {}) };
+}
+
 export async function runCredCommand(argv, { env = process.env, out = process.stdout, err = process.stderr } = {}) {
   const { _, flags } = parse(argv);
   const verb = _[0];
@@ -116,14 +236,16 @@ export async function runCredCommand(argv, { env = process.env, out = process.st
   const identity = resolvePrincipal({ env, explicit: flags.principal ?? null });
   let principal = identity.principal;
   let escalatedBy = null;
+  const sub = _[1];
+  const ownerVerb = WRITE_VERBS.has(verb) || (verb === "mirror" && (sub === "push" || sub === "pull"));
   if (flags["as-owner"]) {
     const owner = String(flags["as-owner"]);
     if (owner !== osUser()) {
       err.write(`--as-owner 只能代本机 owner 执行：本机是 ${osUser()}，不是 ${owner}\n`);
       return 2;
     }
-    if (!WRITE_VERBS.has(verb)) {
-      err.write("--as-owner 只用于写操作（set/rotate/rm）；读操作请用真实身份\n");
+    if (!ownerVerb) {
+      err.write("--as-owner 只用于写操作（set/rotate/rm）与 mirror push/pull；读操作请用真实身份\n");
       return 2;
     }
     escalatedBy = identity.principal;
@@ -329,9 +451,111 @@ export async function runCredCommand(argv, { env = process.env, out = process.st
       return res.clean ? 0 : 1;
     }
 
+    case "mirror": {
+      if (!sub) return usage(out);
+      const ownerPrincipal = `user:${osUser()}`;
+      const needOwner = sub === "push" || sub === "pull";
+      if (needOwner && identity.kind === "agent" && !escalatedBy) {
+        err.write(
+          "mirror push/pull 会读明文 / 写回本机 vault，只给本机人类 owner：agent 会话请加 --as-owner <本机用户名>\n",
+        );
+        return 2;
+      }
+      if (sub === "init") {
+        const existing = loadNodeKeys(env);
+        if (existing) {
+          // 密钥已在：幂等——只补登记，不换钥匙（换钥匙会让别的节点已包好的行全解不开）
+          const opened = await openMirror({ env, vault, ownerPrincipal, out, err, json });
+          if (opened.error) return opened.error;
+          try {
+            const reg = await opened.mirror.register({ note: flags.note ?? existing.note ?? null });
+            if (json) emit({ ok: true, reused: true, ...reg, keyFile: existing.file });
+            else out.write(`node registered: ${reg.nodeId} (${reg.fingerprint}, key reused)\n`);
+            return 0;
+          } catch (e) {
+            return mirrorFail(e, json, out, err);
+          } finally {
+            await opened.close();
+          }
+        }
+        const created = generateNodeKeypair();
+        const file = saveNodeKeys(env, created);
+        logger({ event: "cred.mirror.keygen", principal, nodeId: nodeIdOf(env), fingerprint: created.fingerprint });
+        const opened = await openMirror({ env, vault, ownerPrincipal, out, err, json });
+        if (opened.error) {
+          out.write(`node key written: ${file} (${created.fingerprint})；登记失败，稍后跑 mirror status 复查\n`);
+          return opened.error;
+        }
+        try {
+          const reg = await opened.mirror.register({ note: flags.note ?? null });
+          logger({ event: "cred.mirror.register", principal, nodeId: reg.nodeId, fingerprint: reg.fingerprint });
+          if (json) emit({ ok: true, ...reg, keyFile: file });
+          else out.write(`node registered: ${reg.nodeId} (${reg.fingerprint})\nkey file: ${file}\n`);
+          return 0;
+        } catch (e) {
+          return mirrorFail(e, json, out, err);
+        } finally {
+          await opened.close();
+        }
+      }
+      let opened;
+      try {
+        opened = await openMirror({ env, vault, ownerPrincipal, out, err, json });
+      } catch (e) {
+        return mirrorFail(e, json, out, err);
+      }
+      if (opened.error) return opened.error;
+      try {
+        if (sub === "status") {
+          const st = await opened.mirror.status();
+          if (json) return emit(st), 0;
+          out.write(`node          ${st.nodeId} (registered: ${st.registered ? "yes" : "no"})\n`);
+          out.write(`mirror store  ${st.schemaOk ? "ok (credential_ability schema 可读写)" : `unavailable: ${st.schemaError ?? "?"}`}\n`);
+          out.write(`fingerprint   ${st.fingerprint ?? "(no key)"}\n`);
+          out.write(`fleet nodes   ${st.nodes.length}: ${st.nodes.map((n) => n.nodeId).join(", ") || "-"}\n`);
+          out.write(`mirrored here ${st.mirroredForMe}\n`);
+          for (const r of st.mirrors) out.write(`  ${r.credId} r${r.revision} ${r.kind} ← ${r.sourceNode}\n`);
+          return st.registered ? 0 : 1;
+        }
+        if (sub === "push") {
+          const res = await opened.mirror.push({ ids: csv(flags.id), dryRun: Boolean(flags["dry-run"]) });
+          if (json) return emit(res), res.ok ? 0 : 1;
+          if (!res.ok) return fail(res, json, out);
+          for (const p of res.pushed) out.write(`pushed ${p.id} r${p.revision} → ${p.targets.join(", ")}\n`);
+          for (const s of res.skipped) out.write(`skipped ${s.id}: ${s.reason}\n`);
+          out.write(`${flags["dry-run"] ? "(dry-run) " : ""}pushed ${res.pushed.length}, skipped ${res.skipped.length}\n`);
+          return 0;
+        }
+        if (sub === "pull") {
+          const res = await opened.mirror.pull({ ids: csv(flags.id), dryRun: Boolean(flags["dry-run"]) });
+          if (json) return emit(res), res.ok ? 0 : 1;
+          for (const r of res.restored) out.write(`restored ${r.id} r${r.revision}${r.dryRun ? " (dry-run)" : ""}\n`);
+          for (const f of res.failed) out.write(`failed ${f.id}: ${f.reason}\n`);
+          out.write(`restored ${res.restored.length}, failed ${res.failed.length}\n`);
+          return res.ok ? 0 : 1;
+        }
+        return usage(out);
+      } catch (e) {
+        return mirrorFail(e, json, out, err);
+      } finally {
+        await opened.close();
+      }
+    }
+
     default:
       return usage(out);
   }
+}
+
+/** 镜像库不可达时给人话，不把 pg 的栈甩到脸上。 */
+function mirrorFail(error, json, out, err) {
+  const code = error?.code === "ECONNREFUSED" || error?.code === "ENOTFOUND" || error?.code === "ETIMEDOUT"
+    ? "CRED_MIRROR_UNREACHABLE"
+    : error?.code ?? "CRED_MIRROR_ERROR";
+  const payload = { ok: false, error: { code, message: error?.message ?? String(error), hint: "检查 FACET_CRED_MIRROR_URL 指向的 fleet PG 是否可达" } };
+  if (json) out.write(`${JSON.stringify(payload, null, 2)}\n`);
+  else err.write(`error: ${code} ${payload.error.message}\n${payload.error.hint}\n`);
+  return 3;
 }
 
 function usage(out) {
