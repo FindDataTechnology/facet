@@ -1981,7 +1981,39 @@ export const COMMANDS = [
     ],
     exitCodes: {"0":"成功","1":"执行失败","2":"用法错误"},
     examples: ["facet attention list --status pending --json", "facet attention metrics"],
-    details: ["待拍板/审批队列的 CLI 读面与动作；与 Core 的 facet_core_attention_list 读同一份核心。"],
+    details: [
+      "待拍板/审批队列的 CLI 读面与动作；与 Core 的 facet_core_attention_list 读同一份核心。",
+      "action_approval 类审批只能由已认证的人拍板；权限走 governance.approve 动作，owner 快捷通道不适用。",
+    ],
+  },
+  {
+    name: "governance",
+    summary: "动作治理：RBAC 之上的动作权限 + 模式化流程 + 人工审批（action-governance/1）",
+    usage: "  facet governance <modes|show|actions|validate|decide|request-approval|consume-approval> [options]",
+    usageLines: [
+      "  facet governance <modes|show|actions|validate|decide|request-approval|consume-approval> [options]",
+    ],
+    flags: [
+      { flag: "--action <action>", desc: "被治理的动作 id（如 release.apply）" },
+      { flag: "--resource <resource>", desc: "动作作用的资源（如 service:facet@production）" },
+      { flag: "--modes <m1,m2>", desc: "显式模式；省略时按 config/governance/bindings 解析，无绑定保持现状" },
+      { flag: "--rbac allow|deny", desc: "RBAC 裁决结果；未提供按 fail-closed 处理" },
+    ],
+    subcommands: [
+      { name: "modes", summary: "列出预置与自定义治理模式" },
+      { name: "show", summary: "查看单个模式定义" },
+      { name: "actions", summary: "列出 Ability 动作声明（action-descriptor/1）" },
+      { name: "validate", summary: "校验治理配置或单个模式/绑定/动作文件" },
+      { name: "decide", summary: "评估一个动作：allow / deny / require_checks / require_approval" },
+      { name: "request-approval", summary: "把 require_approval 决策写入 attention 队列生成 action_approval" },
+      { name: "consume-approval", summary: "动作执行后一次性消费已批准项" },
+    ],
+    exitCodes: {"0":"成功","1":"执行失败","2":"用法错误"},
+    details: [
+      "动作治理只叠加约束：RBAC deny 永远优先，模式不能授予或放宽权限；未知动作/坏配置 fail-closed。",
+      "预置模式：autonomous / guarded / production-release-approval（L5 生产发布可选模式）/ manual-only；客户可在 config/governance/ 自定义模式与绑定。",
+      "审批复用统一 attention 队列（kind=action_approval），人通过 facet attention approve/reject 或网页拍板；审批绑定 action/resource/ability/paramsDigest 与过期时间，执行后 consume 防重放。",
+    ],
   },
   {
     name: "collab-memory",
@@ -11165,6 +11197,13 @@ if (isMain) {
     if (rawArgs[0] === "attention") {
       const { attentionMain } = await import("./collab-attention-commands.mjs");
       const code = await attentionMain(rawArgs.slice(1));
+      await exitAfterFlush(code);
+    }
+    // `facet governance <modes|show|actions|validate|decide|request-approval|consume-approval>` —
+    // 动作权限 + 模式化流程 + 人工审批（action-governance/1）。早期拦截。
+    if (rawArgs[0] === "governance") {
+      const { governanceMain } = await import("./governance-commands.mjs");
+      const code = await governanceMain(rawArgs.slice(1));
       await exitAfterFlush(code);
     }
     // `facet profiles <list|show|resolve|validate|save|diff|audit|digest>` —

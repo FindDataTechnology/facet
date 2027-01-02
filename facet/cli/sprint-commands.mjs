@@ -1167,9 +1167,9 @@ export function spawnFacetTurn({ facetScript, args, cwd, timeoutMs, env = proces
     child.stderr.on("data", (d) => { stderr += d.toString(); if (stderr.length > 32 * 1024 * 1024) stderr = stderr.slice(-16 * 1024 * 1024); });
     child.on("error", (err) => {
       stopTimers();
-      resolve({ ok: false, result: null, stdout, stderr: stderr + "\n" + (err?.message ?? err), timedOut: false, exitCode: null });
+      resolve({ ok: false, result: null, stdout, stderr: stderr + "\n" + (err?.message ?? err), timedOut: false, exitCode: null, exitSignal: null });
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       stopTimers();
       let result = null;
       const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
@@ -1180,7 +1180,7 @@ export function spawnFacetTurn({ facetScript, args, cwd, timeoutMs, env = proces
         } catch { /* not JSON line */ }
       }
       const ok = code === 0 && Boolean(result) && result.ok !== false;
-      resolve({ ok, result, stdout, stderr, timedOut, exitCode: code });
+      resolve({ ok, result, stdout, stderr, timedOut, exitCode: code, exitSignal: signal ?? null });
     });
   });
 }
@@ -1539,9 +1539,14 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
         return { kind: "stop", status: "interrupted", error: `session timed out after ${timeoutMs}ms` };
       }
       if (!session.ok || !session.result) {
-        const finalErr = [session.stderr, session.stdout, session.result?.text].filter(Boolean).join("\n") || "facet chat failed";
+        // 静默退出（没有任何 stdio 输出）时把退出方式记进错误文本，便于事后归因；
+        // 分类器把 `facet chat failed…` 认成 transient（见 classifySprintFailure）。
+        const exitNote = session.exitSignal
+          ? ` (signal ${session.exitSignal})`
+          : (session.exitCode === undefined || session.exitCode === null ? "" : ` (exit code ${session.exitCode})`);
+        const finalErr = [session.stderr, session.stdout, session.result?.text].filter(Boolean).join("\n") || `facet chat failed${exitNote}`;
         if (isSystemicAcpError(finalErr, harness)) return { kind: "requeue", errText: finalErr };
-        const error = String(session.stderr || session.stdout || "facet chat failed").slice(-800);
+        const error = String(session.stderr || session.stdout || finalErr).slice(-800);
         markFailureClassification(packet, finalErr, harness);
         return { kind: "stop", status: "failed", error };
       }

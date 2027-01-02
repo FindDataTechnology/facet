@@ -5,7 +5,7 @@ allowed-tools: Bash(tide:*), Bash(facet:*), Bash(git:*), Bash(npx:*)
 license: MIT
 metadata:
   author: finddata
-  version: "1.69.0"
+  version: "1.70.0"
 ---
 
 > **入口梯度**：`tide` → `facet tide` → `npx --yes @finddatatechnology/facet tide`（逐级降级，语义等价）；档位与自检见 `tide-onboard`。
@@ -19,6 +19,17 @@ metadata:
 - 改用户可见界面（`web/src/**`、`facet/web/src/**`、`packages/core/src/shared/components/**`）必须补/改 `visual: true` 的 Playwright 用例；CI 证据模式自动截图+录屏，缺一不通过。
 - 跨进程/服务/存储/协议边界至少一条真实链路测试（真进程/真盘/真 IO/HTTP）；mock 只能补充，`evidenceMode: mock|mixed` 必须写 note，不得冒充 real。
 - 完成口径：CI 或 `tide-verification.mjs ingest` 生成 `verification/iterations/<id>/` 并同步到看板 `#/tide?view=evidence`；只过本地单测、只推 main 或只有口头结论都不算。
+
+## 动作治理红线（涉及发布 / 删除 / 外部副作用动作时强制）
+
+**动作权限管理 + 流程模式 + 人工审批是平台机制，不硬编码进 Goal Loop。** 写新代码 / 新项目 / 改 Ability 时按 `facet-governance`（facet-guide）与 `docs/action-governance.md` 接入：
+
+- **动作是原子单位**：Ability 暴露动作并在 `config/governance/actions/` 声明 `action-descriptor/1`（`effect` 如实标 `read` / `reversible` / `irreversible`）；对外/mutating 动作统一走 `evaluateActionGovernance` 边界，不留旁路。
+- **RBAC 在先**：先 `rbacEvaluate`；动作治理只在 allow 之上叠加 `require_checks` / `require_approval` / `deny`，不能放宽权限；缺 RBAC / 未知模式 / 坏配置 fail-closed。
+- **默认全自动**：未绑定治理模式 = 保持现状；内部测试/迭代/CI 不绑定审批，继续由 AI 自主完成。
+- **L5 生产发布只是可选模式**：需要生产审批的环境/服务用 `config/governance/bindings.yaml` 绑定 `production-release-approval`（或客户自定义模式）；`release.apply` / `release.promote` 命中生产资源需人工审批（`facet governance request-approval` → `facet attention approve` → `facet governance decide --approval-id` → 执行后 `consume-approval --receipt`）。
+- **审批人只能是真实的人**：`action_approval` 走 `governance.approve` 动作权限（`facet attention` 或看板审批队列）；agent 即使是被审批项 owner 也不能批准；审批绑定 action/ability/resource/paramsDigest 且一次性消费，参数变化需重新审批。
+- **目标即模式**：新需求若涉及生产发布/不可逆动作，在蓝图/目标契约里写清「哪些动作、在哪个 scope、要求什么治理模式」，由配置生效而不是写死代码。
 
 ## 范式与资产耐久性红线（碰规范资产前强制）
 `abilities/**/ability.json`、`docs/domain-patterns/**`、`product-blueprints/*.yaml`、平台能力表是 `spec`：内容变化必须抬 `version`（范式文件只能新增 `id@version`，不得同版本改写）；改 Ability 先跑 `node scripts/durability.mjs ability-change --from old.json --to new.json`。普通实现改动不拦；范式变更后只按 `node scripts/durability.mjs plan` / `rebuild --write` 重建 stale 产物，不全仓手改生成物；提交前 `durability.mjs check`。强 AI 在锁内自由重写实现，Harness 负责锁/边界/增量重建回执；细则见 references/durability.md（agent 用）。
