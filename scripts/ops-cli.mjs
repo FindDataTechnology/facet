@@ -117,8 +117,51 @@ try {
       console.log(json ? JSON.stringify(out, null, 2) : out.ok ? `已结案：${out.nodeId}@${out.at} ${out.code}` : `结案失败：${out.reason}`);
       if (out.ok === false) process.exitCode = 1;
     }
+  } else if (cmd === "revoke") {
+    // 撤销一台机器的身份（换机、重装、误注册）。撤销后它的上报会被拒——这是"让机器停下来"的正规动作，
+    // 不能用改 nodeId 或删本地状态文件代替（那会让同一台机器在账本里变成两个节点）。
+    if (!opts.node) {
+      console.error("用法: node scripts/ops-cli.mjs revoke --node <nodeId> [--reason 说明]");
+      process.exitCode = 1;
+    } else {
+      await service.ensureSchema();
+      const out = await service.revoke({ nodeId: String(opts.node), reason: opts.reason ? String(opts.reason) : null });
+      console.log(json ? JSON.stringify(out, null, 2) : out.ok ? `已撤销：${out.nodeId}` : `撤销失败：${out.code ?? ""} ${out.reason ?? ""}`);
+      if (out.ok === false) process.exitCode = 1;
+    }
+  } else if (cmd === "retire") {
+    // 退役：机器撤了身份、账本里还留着历史。退役是给判定层的结案（不是删账本，账本 append-only）。
+    if (!opts.node) {
+      console.error("用法: node scripts/ops-cli.mjs retire --node <nodeId> [--note 说明]");
+      process.exitCode = 1;
+    } else {
+      await service.ensureSchema();
+      const out = await service.retireNode({ nodeId: String(opts.node), note: opts.note ? String(opts.note) : null });
+      console.log(json ? JSON.stringify(out, null, 2) : out.ok ? `已退役：${out.nodeId}` : `退役失败：${out.reason ?? ""}`);
+      if (out.ok === false) process.exitCode = 1;
+    }
+  } else if (cmd === "reinstate") {
+    // 复员：退役的机器回来了（或退错了），把退役记录撤掉；身份若已撤销仍需重新 enroll。
+    if (!opts.node) {
+      console.error("用法: node scripts/ops-cli.mjs reinstate --node <nodeId>");
+      process.exitCode = 1;
+    } else {
+      await service.ensureSchema();
+      const out = await service.reinstateNode({ nodeId: String(opts.node) });
+      console.log(json ? JSON.stringify(out, null, 2) : out.ok ? `已复员：${out.nodeId}` : `复员失败：${out.reason ?? ""}`);
+      if (out.ok === false) process.exitCode = 1;
+    }
+  } else if (cmd === "retired") {
+    const out = await service.listRetiredNodes({});
+    if (json) console.log(JSON.stringify(out, null, 2));
+    else if (!out.data?.length) console.log("还没有退役的机器");
+    else
+      for (const r of out.data) {
+        const when = r.retiredAt ? new Date(r.retiredAt).toISOString().slice(0, 19).replace("T", " ") : "-";
+        console.log(`${r.nodeId}\t${when}\t${r.note ?? ""}`);
+      }
   } else {
-    console.error(`未知命令: ${cmd}（可用 nodes / verdict / events / identities / actions / requests / acks / ack-chain）`);
+    console.error(`未知命令: ${cmd}（可用 nodes / verdict / events / identities / actions / requests / acks / ack-chain / revoke / retire / retired / reinstate）`);
     process.exitCode = 1;
   }
 } finally {

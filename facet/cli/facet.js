@@ -69,6 +69,8 @@ import {
 import { resolveLibraryMcpScript, obligationSummary } from "./acp-obligations.mjs";
 import { builtinByAnyName } from "../../lib/builtin-capabilities.js";
 import { recordAbilitySpawnExecution, recordAbilityExecutionOutcome } from "../../lib/ability-runtime.js";
+import { openChatWorkStore, recordChatTaskPlanEvent } from "../../lib/chat-task-plan.js";
+import { randomUUID } from "node:crypto";
 import { NO_ABILITY_MOUNT_ID } from "../../lib/ability-store.js";
 import { coreAcpStdioRow, coreEnvFilePath, loadCliCoreEnvDefaults, writeCoreEnvFile } from "./core-install.mjs";
 import {
@@ -9428,6 +9430,41 @@ async function chatRun(opts) {
   let chatTurns = 0;
   let chatOutcomeRecorded = false;
   const chatSpawnStartedAt = Date.now();
+  // Task-plan capture: record the decision-time capability assembly for this
+  // chat turn (pack surface -> capability-set -> task_plan_event/1). Best-effort
+  // and opt-in on runtime configuration; chat never fails because of it.
+  let chatTaskPlanStore = null;
+  let chatTaskPlanSummary = null;
+  if (process.env.FACET_WORK_STORE_URL || process.env.FACET_ROOT) {
+    try {
+      chatTaskPlanStore = openChatWorkStore(process.env);
+      if (!chatTaskPlanStore) chatTaskPlanSummary = { skipped: "no_work_store" };
+    } catch (err) {
+      chatTaskPlanSummary = { skipped: "store_open_failed", error: String(err?.message ?? err).slice(0, 200) };
+    }
+  } else {
+    chatTaskPlanSummary = { skipped: "no_work_store" };
+  }
+  const captureChatTaskPlan = (promptText) => {
+    if (!chatTaskPlanStore || !String(promptText ?? "").trim()) return chatTaskPlanSummary;
+    try {
+      const taskId = process.env.TIDE_TASK_ID || `chat:${randomUUID()}`;
+      const recorded = recordChatTaskPlanEvent({
+        store: chatTaskPlanStore,
+        taskId,
+        prompt: String(promptText),
+        pack: packForTurn,
+        agentId: capability?.agent?.id ?? opts.agent ?? null,
+        env: process.env,
+        splitGroup: process.env.TIDE_TASK_ID ? null : `chat:${taskId}`,
+      });
+      chatTaskPlanSummary = recorded.summary ?? { skipped: recorded.skipped ?? "unknown" };
+      if (recorded.error) chatTaskPlanSummary.error = recorded.error;
+    } catch (err) {
+      chatTaskPlanSummary = { skipped: "record_failed", error: String(err?.message ?? err).slice(0, 200) };
+    }
+    return chatTaskPlanSummary;
+  };
   if (process.env.FACET_PG_URI || process.env.FACET_DATA_ROOT || process.env.DATA_ROOT || process.env.PLATFORM_DATA_DIR) {
     const recordedSpawn = recordAbilitySpawnExecution({
       mountId: NO_ABILITY_MOUNT_ID,
@@ -9485,6 +9522,7 @@ async function chatRun(opts) {
 
   try {
     if (opts.prompt) {
+      captureChatTaskPlan(opts.prompt);
       const started = Date.now();
       let result;
       try {
@@ -9523,6 +9561,7 @@ async function chatRun(opts) {
           pack: capability ? { id: capability.pack.id, agent: capability.agent.id } : null,
           mode: mcpPlan?.abilities?.mode ?? effectiveMode,
           abilities: mcpPlan?.abilities ?? null,
+          taskPlanEvent: chatTaskPlanSummary,
           elapsedMs: elapsed,
           ...((result.usage && typeof result.usage === "object") ? { usage: result.usage } : ((result.turnUsage && typeof result.turnUsage === "object") ? { usage: result.turnUsage } : {})),
           ...(opts.jsonExtra ?? {}),
@@ -9551,6 +9590,7 @@ async function chatRun(opts) {
         }
         if (!line) continue;
         if (line === "/exit" || line === "/quit") break;
+        captureChatTaskPlan(line);
         let result;
         try {
           result = await session.turn(acp ? promptForHarness(line, sessionSystemPrompt, acpHarness, { inject: systemPromptPending }) : line);
@@ -9570,6 +9610,7 @@ async function chatRun(opts) {
     recordChatOutcome("failed", err);
     throw err;
   } finally {
+    try { chatTaskPlanStore?.close?.(); } catch { /* best-effort close */ }
     await session.stop().catch(() => {});
   }
 }

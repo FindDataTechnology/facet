@@ -74,6 +74,16 @@ COPY . .
 # 需要的会自动跳过并打印原因，宁可少省几十 MB，也不删掉运行时要的东西。
 RUN node scripts/facet-image-prune.mjs --apply --repo /app --app /app
 
+# dsh 运行时家族摘除（复用 platform 控制面那道闸：dsh-matrix/prune-control-plane.mjs）：
+# @deepseek-ai/dsh-sdk-client 的 package.json 里写着依赖 @deepseek-ai/dsh，npm ci 因此把
+# 整个 dsh 家族（dsh 本体 + 91 个插件 + 它们拉进来的 openai/@anthropic-ai/sdk/
+# @google/genai/@opentelemetry/sherpa-onnx/libreoffice-kit-wasm… 约 600MB 未压缩）
+# 装进了 facet 树；而 facet 只 import dsh-sdk-client 的 HarnessClient（运行时只要
+# dsh-session / dsh-sdk-protocol / dsh-llm / cordis 这几个 peer，不碰 dsh 本体）。
+# 算法与 KEEP 名单（yaml 等根 package.json 没声明、靠 hoist 才解析得到的包）同见该脚本；
+# 它按 package-lock 算「只经由 @deepseek-ai/dsh 才可达」的包，不是按名字一刀切。
+RUN node dsh-matrix/prune-control-plane.mjs --tree /app
+
 # 出片溯源：公开快照会带 BUILD-INFO.json；私有仓/分支没有，就给诚实的 unknown。
 RUN [ -f BUILD-INFO.json ] || printf '%s\n' \
       '{"baseRef":"unknown","baseCommit":"unknown","builtAt":null}' > BUILD-INFO.json

@@ -741,6 +741,73 @@ const PG_SCHEMA_STATEMENTS = [
   )`,
 ];
 
+// us-wxr-domain-ownership: work_domains is read by every fleet node on tick
+// and by the lease trigger, so it must carry the same owner/grants as
+// work_tasks. A schema owner opening a fresh ledger would otherwise leave
+// fleet workers with "permission denied for table work_domains" (observed on
+// the 5 Windows nodes, 2026-01-02). Only the table owner/superuser can sync;
+// other roles hit insufficient_privilege and keep their existing grants.
+const SQL_DOMAIN_PRIVILEGES = `DO $$
+   DECLARE
+     v_owner_oid oid;
+     v_task_owner_oid oid;
+     v_is_super boolean;
+     r record;
+   BEGIN
+     SELECT c.relowner, pr.rolsuper INTO v_owner_oid, v_is_super
+       FROM pg_class c JOIN pg_roles pr ON pr.oid = c.relowner
+       WHERE c.oid = 'work_domains'::regclass;
+     SELECT c.relowner INTO v_task_owner_oid FROM pg_class c WHERE c.oid = 'work_tasks'::regclass;
+     IF v_is_super AND v_owner_oid IS DISTINCT FROM v_task_owner_oid THEN
+       EXECUTE format('ALTER TABLE work_domains OWNER TO %I', pg_get_userbyid(v_task_owner_oid));
+     END IF;
+     IF v_is_super OR v_owner_oid = (SELECT oid FROM pg_roles WHERE rolname = current_user) THEN
+       FOR r IN
+         SELECT DISTINCT t.grantee
+           FROM information_schema.role_table_grants t
+           JOIN pg_roles pr ON pr.rolname = t.grantee
+           WHERE t.table_schema = current_schema()
+             AND t.table_name = 'work_tasks'
+             AND t.grantee <> current_user
+             AND t.grantee <> pg_get_userbyid(v_task_owner_oid)
+             AND t.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+       LOOP
+         EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE work_domains TO %I', r.grantee);
+       END LOOP;
+     END IF;
+   EXCEPTION WHEN insufficient_privilege THEN
+     NULL;
+   END $$`;
+
+function domainPrivilegesNeedSync(opened) {
+  try {
+    const row = opened.query(`SELECT (
+      (SELECT relowner FROM pg_class WHERE oid = 'work_domains'::regclass)
+        IS DISTINCT FROM (SELECT relowner FROM pg_class WHERE oid = 'work_tasks'::regclass)
+      OR EXISTS (
+        SELECT 1
+          FROM information_schema.role_table_grants t
+          WHERE t.table_schema = current_schema()
+            AND t.table_name = 'work_tasks'
+            AND t.grantee <> current_user
+            AND t.grantee <> (SELECT tableowner FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'work_tasks')
+            AND t.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+            AND NOT EXISTS (
+              SELECT 1
+                FROM information_schema.role_table_grants d
+                WHERE d.table_schema = t.table_schema
+                  AND d.table_name = 'work_domains'
+                  AND d.grantee = t.grantee
+                  AND d.privilege_type = t.privilege_type
+            )
+      )
+    ) AS needs`).rows[0];
+    return row?.needs === true || row?.needs === "t" || row?.needs === "true";
+  } catch {
+    return false;
+  }
+}
+
 // us-wxr-node-placement-gate: ledger-side hard gate for OLD bundles. An old
 // bundle's acquireLease is its own SQL (it never sees the JS gate above), so
 // the database refuses the task lease itself when the task declares
@@ -884,6 +951,15 @@ function openPostgres(url) {
         opened.exec(`SET search_path TO ${config.schema}`);
       }
       for (const statement of PG_SCHEMA_STATEMENTS) opened.exec(statement);
+      if (domainPrivilegesNeedSync(opened)) {
+        try {
+          opened.exec(SQL_DOMAIN_PRIVILEGES);
+        } catch (err) {
+          // A concurrent schema owner opening the same ledger can race on
+          // catalog rows (XX000); the next open retries if still missing.
+          if (err?.code !== "XX000" && err?.code !== "42501") throw err;
+        }
+      }
       const hasPlacementGate = () => opened.query(
         `SELECT 1 FROM pg_trigger WHERE tgname = 'work_task_lease_placement_gate' AND tgrelid = 'work_leases'::regclass`,
       ).rows.length > 0;

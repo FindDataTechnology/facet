@@ -35,6 +35,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isScriptEntry } from "./lib/entrypoint.mjs";
+import { bindViewParams, describeDatasets, hostProfileOf, resolveDatasetQuery } from "../lib/ability-dataset-catalog.js";
 
 const START = Date.now();
 const SCHEMA_REQUEST = "ability-worker-request/1";
@@ -51,6 +52,7 @@ function builtinDatasets() {
       kind: "sqlite",
       file: packsDb,
       title: "能力目录与版本历史（只读）",
+      hostProfile: "any",
       views: {
         // 视图必须对着**真实**的 packs.db 结构写。第一版是按"能力目录"的想象写的
         // （abilities / ability_versions），上线后在真库里直接 `no such table: abilities`——
@@ -71,6 +73,41 @@ function builtinDatasets() {
           sql: "SELECT pack_id, MAX(version) AS latest_version, COUNT(*) AS version_count FROM pack_versions GROUP BY pack_id ORDER BY latest_version DESC LIMIT ?",
           params: ["limit"],
           columns: ["pack_id", "latest_version", "version_count"],
+        },
+      },
+    },
+    // 云端才有的重件：永忆页面库（本机 PG 里 pages 589MB + page_vectors 631MB，客户不该存一份）。
+    // 只走 `ability_ro` 这组只读视图：连 memory.* 的权限都不给，SQL 泄漏也读不到原表。
+    // DSN 从环境变量取名（ABILITY_PG_RO_URI），声明文件本身不含任何口令。
+    "fd-memory": {
+      kind: "postgres",
+      dsnEnv: "ABILITY_PG_RO_URI",
+      title: "永忆页面库（云端只读服务面）",
+      hostProfile: "cloud",
+      auth: "cloud-ability",
+      statementTimeoutMs: 4000,
+      views: {
+        page_index: {
+          sql: "SELECT revision, path, project, type, title, updated_at, tier, body_bytes FROM ability_ro.page_index WHERE ($1::text IS NULL OR project = $1) ORDER BY updated_at DESC LIMIT $2",
+          params: ["project", "limit"],
+          columns: ["revision", "path", "project", "type", "title", "updated_at", "tier", "body_bytes"],
+        },
+        page_counts: {
+          sql: "SELECT project, type, pages, body_bytes, last_updated FROM ability_ro.page_counts ORDER BY pages DESC LIMIT $1",
+          params: ["limit"],
+          columns: ["project", "type", "pages", "body_bytes", "last_updated"],
+        },
+        db_stats: {
+          sql: "SELECT relname, total_bytes FROM ability_ro.db_stats ORDER BY total_bytes DESC LIMIT $1",
+          params: ["limit"],
+          columns: ["relname", "total_bytes"],
+        },
+        // 数据面自己的账：这份快照是什么时候刷的、源库里到底有多少页多少字节。
+        // 没有这一条，"云端库很大"就只是话术；有了它，调用方自己能核对。
+        meta: {
+          sql: "SELECT refreshed_at, source_pages, source_bytes, source_updated_at FROM ability_ro.meta LIMIT $1",
+          params: ["limit"],
+          columns: ["refreshed_at", "source_pages", "source_bytes", "source_updated_at"],
         },
       },
     },
@@ -132,18 +169,37 @@ async function datasetQuery(args) {
     err.code = "dataset_unavailable";
     throw err;
   }
-  const datasetId = String(args?.dataset ?? "").trim();
-  const dataset = datasets[datasetId];
-  if (!dataset) {
-    const err = new Error(`没有这个数据集：${datasetId || "(空)"}；可用：${Object.keys(datasets).join(", ") || "(无)"}`);
-    err.code = "dataset_not_found";
+  const hostProfile = hostProfileOf();
+  const resolved = resolveDatasetQuery({ datasets, hostProfile, datasetId: args?.dataset, viewName: args?.view });
+  if (!resolved.ok) {
+    const err = new Error(resolved.message);
+    err.code = resolved.code;
     throw err;
   }
-  const viewName = String(args?.view ?? "").trim();
-  const view = dataset.views?.[viewName];
-  if (!view) {
-    const err = new Error(`数据集 ${datasetId} 没有视图 ${viewName || "(空)"}；可用：${Object.keys(dataset.views || {}).join(", ") || "(无)"}`);
-    err.code = "dataset_view_not_found";
+  const { dataset, view } = resolved;
+  const limit = clampLimit(args?.limit);
+  const given = args?.params && typeof args.params === "object" ? args.params : {};
+  const bindings = bindViewParams(view, { limit, params: given });
+  const started = Date.now();
+  const rows = dataset.kind === "postgres" ? await pgQueryRows(dataset, view, bindings) : await sqliteQueryRows(dataset, view, bindings);
+  return {
+    dataset: dataset.id,
+    view: view.name,
+    columns: view.columns.length > 0 ? view.columns : rows[0] ? Object.keys(rows[0]) : [],
+    rowCount: rows.length,
+    limit,
+    truncated: rows.length >= limit,
+    elapsedMs: Date.now() - started,
+    hostProfile,
+    rows: rows.map((r) => ({ ...r })),
+    source,
+  };
+}
+
+async function sqliteQueryRows(dataset, view, bindings) {
+  if (!dataset.file) {
+    const err = new Error(`数据集 ${dataset.id} 没有声明 file`);
+    err.code = "dataset_declaration_invalid";
     throw err;
   }
   if (!fs.existsSync(dataset.file)) {
@@ -151,31 +207,57 @@ async function datasetQuery(args) {
     err.code = "dataset_unavailable";
     throw err;
   }
-  const limit = clampLimit(args?.limit);
-  const given = args?.params && typeof args.params === "object" ? args.params : {};
-  const bindings = (view.params || []).map((name, i) => {
-    if (name === "limit") return limit;
-    const v = given[name] ?? null;
-    if (v === null && !Object.prototype.hasOwnProperty.call(given, name)) {
-      // 视为可选参数（例如按 ability_id 过滤），缺省即"不过滤"
-      return null;
-    }
-    return v;
-  });
   const db = await openDataset(dataset);
-  const started = Date.now();
-  const rows = db.prepare(view.sql).all(...bindings);
-  return {
-    dataset: datasetId,
-    view: viewName,
-    columns: view.columns || (rows[0] ? Object.keys(rows[0]) : []),
-    rowCount: rows.length,
-    limit,
-    truncated: rows.length >= limit,
-    elapsedMs: Date.now() - started,
-    rows: rows.map((r) => ({ ...r })),
-    source,
-  };
+  return db.prepare(view.sql).all(...bindings);
+}
+
+const MAX_STATEMENT_TIMEOUT_MS = 15_000;
+function statementTimeoutOf(declared) {
+  const n = Number(declared ?? 4000);
+  if (!Number.isFinite(n) || n <= 0) return 4000;
+  return Math.min(Math.floor(n), MAX_STATEMENT_TIMEOUT_MS);
+}
+
+/** 大库查询：连接串从声明里的 dsnEnv 取（口令不落在声明文件里）。 */
+async function pgQueryRows(dataset, view, bindings) {
+  const dsn = String(process.env[dataset.dsnEnv] ?? "").trim();
+  if (!dsn) {
+    const err = new Error(`云端数据面没配置 ${dataset.dsnEnv}，数据集 ${dataset.id} 不可用`);
+    err.code = "dataset_unavailable";
+    throw err;
+  }
+  let Client = null;
+  try {
+    const mod = await import("pg");
+    const pg = mod.default ?? mod;
+    Client = pg.Client ?? pg.default?.Client;
+    if (!Client) throw new Error("pg 模块里没有 Client");
+    // bigint 默认回来是字符串（"3077540"），对 agent 是噪音；安全范围内转成数字。
+    // 只影响 int8 列，text 列即使是数字串也不会被改。
+    pg.types?.setTypeParser?.(20, (v) => (Number.isSafeInteger(Number(v)) ? Number(v) : v));
+  } catch (err) {
+    const e = new Error(`运行时没有 pg：${err?.message || err}`);
+    e.code = "dataset_unavailable";
+    throw e;
+  }
+  const client = new Client({ connectionString: dsn, application_name: "facet-ability-worker" });
+  try {
+    await client.connect();
+    // 双保险：即便 DSN 权限给大了、声明写错了，这条会话也只能读，且到点必退。
+    await client.query("SET default_transaction_read_only = on");
+    await client.query(`SET statement_timeout = ${statementTimeoutOf(dataset.statementTimeoutMs)}`);
+    const result = await client.query(view.sql, bindings);
+    return result.rows ?? [];
+  } catch (err) {
+    const e = new Error(String(err?.message || err));
+    // 57014 = statement_timeout；42501 = 权限不足。两者对调用方含义完全不同。
+    if (err?.code === "57014") e.code = "dataset_query_timeout";
+    else if (err?.code === "42501") e.code = "dataset_unauthorized";
+    else e.code = "dataset_unavailable";
+    throw e;
+  } finally {
+    try { await client.end(); } catch { /* 连接已经断了 */ }
+  }
 }
 
 const TOOLS = {
@@ -191,7 +273,14 @@ const TOOLS = {
       host: os.hostname(),
       dataRoot: DATA_ROOT,
       tools: Object.keys(TOOLS),
-      datasets: Object.entries(datasets).map(([id, d]) => ({ id, title: d.title ?? null, views: Object.keys(d.views || {}) })),
+      hostProfile: hostProfileOf(),
+      datasets: describeDatasets(datasets, { hostProfile: hostProfileOf() }).entries.map((e) => ({
+        id: e.id,
+        title: e.title,
+        kind: e.kind,
+        status: e.status,
+        views: e.views.map((v) => v.name),
+      })),
       datasetsSource: source,
     };
   },
@@ -208,16 +297,13 @@ const TOOLS = {
   },
   "dataset.list": () => {
     const { datasets, source, error } = loadDatasets();
-    if (error) return { error, source, datasets: [] };
-    return {
-      source,
-      datasets: Object.entries(datasets).map(([id, d]) => ({
-        id,
-        title: d.title ?? null,
-        kind: d.kind ?? "sqlite",
-        views: Object.entries(d.views || {}).map(([name, v]) => ({ name, params: v.params ?? [], columns: v.columns ?? [] })),
-      })),
-    };
+    const hostProfile = hostProfileOf();
+    if (error) return { error, source, hostProfile, datasets: [] };
+    // 目录面：blocked 的条目也照样列出来（带 reason），这样本机 agent 看到的是同一套目录，
+    // 只是知道"这个要去云端调"，而不是以为世上没有这个数据集。
+    const described = describeDatasets(datasets, { hostProfile });
+    // 字段名沿用 datasets（调用方/CI 已经在用），多了 status / reason / invalid。
+    return { source, hostProfile, datasets: described.entries, invalid: described.invalid };
   },
   "dataset.query": (args) => datasetQuery(args),
   fail: (args) => {
