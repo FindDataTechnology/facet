@@ -1069,8 +1069,19 @@ process.on("unhandledRejection", (err) => { log(`unhandled: ${err?.stack || err}
 
 log(`up pid=${process.pid} repo=${repo} store=${storeDir} mode=${readMode()} devMode=${readDevMode()} capacity=${capacity} limit=${limit} facetCli=${facetCli}`);
 try {
-  const swept = sweepOrphanLeases({ dispatchDir, removeWorktrees: true });
-  if (swept.swept.length) log(`startup worktree lease sweep: released=${swept.swept.length} active=${swept.active}`);
+  // Keep checkouts of resumable packets even if their old runner's lease is
+  // orphaned: the next `sprint loop` resumes the same ACP session in this
+  // worktree with "继续", so sweeping it here would destroy uncommitted WIP.
+  const keepWorktrees = new Set();
+  const resumable = new Set(["running", "queued", "interrupted", "verify_failed", "blocked", "needs_attention", "awaiting_integration"]);
+  for (const rec of readRecords()) {
+    for (const pkt of rec?.packets ?? []) {
+      if (!pkt?.worktree) continue;
+      if (resumable.has(pkt.status)) keepWorktrees.add(path.resolve(pkt.worktree));
+    }
+  }
+  const swept = sweepOrphanLeases({ dispatchDir, removeWorktrees: true, keepWorktrees });
+  if (swept.swept.length) log(`startup worktree lease sweep: released=${swept.swept.length} kept=${swept.swept.filter((l) => l.worktreeKept).length} active=${swept.active}`);
 } catch (err) {
   log(`startup worktree lease sweep failed: ${err?.message ?? err}`);
 }

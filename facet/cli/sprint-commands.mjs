@@ -973,6 +973,26 @@ async function ensureWorktreeAsync({ repo, baseRef, worktree, label = "packet", 
   return { created: true, worktree };
 }
 
+// 中断恢复的第二道保险：如果上一轮 runner 崩溃后 worktree 已被孤儿租约清理
+// 删掉（或本来就丢失），重新建 worktree 时不能从 sprint.baseSha 裸起——那会
+// 丢掉上一轮已经写好的文件，再让 ACP 会话「继续」就是对着空树重做。优先按
+// WIP 快照 / 最近 stage 提交 / packet 提交 / packet 分支恢复出当时的工作树。
+async function resolvePacketRestoreRef({ sprint, packet }) {
+  const candidates = [];
+  if (packet?.wipSnapshot?.sha) candidates.push({ ref: packet.wipSnapshot.sha, source: "wipSnapshot" });
+  const stages = Array.isArray(packet?.stageResults) ? [...packet.stageResults].reverse() : [];
+  for (const stage of stages) {
+    if (stage?.commitSha) { candidates.push({ ref: stage.commitSha, source: "stageCommit" }); break; }
+  }
+  if (packet?.commitSha) candidates.push({ ref: packet.commitSha, source: "packetCommit" });
+  if (packet?.branch) candidates.push({ ref: `refs/heads/${packet.branch}`, source: "packetBranch" });
+  for (const candidate of candidates) {
+    const sha = await tryGitAsync(sprint.repoRoot, ["rev-parse", "--verify", `${candidate.ref}^{commit}`], { timeout: 30000 });
+    if (sha) return { ...candidate, sha: sha.trim() };
+  }
+  return { ref: sprint.baseSha, source: "base" };
+}
+
 function diskFreeMb(dir) {
   try {
     const s = fs.statfsSync(dir);
@@ -1056,6 +1076,48 @@ async function removePacketWorktreeAsync({ sprint, packet }) {
   return true;
 }
 
+// Packet states whose worktree may still be needed to resume an interrupted /
+// retried packet. Orphan-lease sweeps must keep these checkouts instead of
+// deleting uncommitted WIP before the next runner re-attaches them.
+const RESUMABLE_WORKTREE_STATUSES = new Set([
+  "running",
+  "queued",
+  "interrupted",
+  "verify_failed",
+  "blocked",
+  "needs_attention",
+  "awaiting_integration",
+]);
+
+function resumableWorktreePaths(packets = []) {
+  const paths = new Set();
+  for (const packet of packets) {
+    if (!packet?.worktree) continue;
+    if (!RESUMABLE_WORKTREE_STATUSES.has(packet.status)) continue;
+    paths.add(path.resolve(packet.worktree));
+  }
+  return paths;
+}
+
+// Release (without removing the directory) leases owned by a dead runner for
+// resumable packets. `sweepOrphanLeases` skips released leases, so the worktree
+// — including dirty files — survives into the runner that resumes the packet.
+function releaseResumableWorktreeLeases(sprint, env = process.env) {
+  let released = 0;
+  for (const packet of sprint.packets) {
+    if (!packet?.worktree) continue;
+    if (!RESUMABLE_WORKTREE_STATUSES.has(packet.status)) continue;
+    if (!fs.existsSync(packet.worktree)) continue;
+    try {
+      releasePacketLease({ sprint, packet, env });
+      released += 1;
+    } catch { /* best effort; keep the worktree protected via keepWorktrees too */ }
+    packet.worktreeLeaseId = null;
+    packet.leaseStoreDir = null;
+  }
+  return released;
+}
+
 function resetStaleRunningPackets(sprint, persist) {
   let reset = 0;
   for (const packet of sprint.packets) {
@@ -1070,6 +1132,11 @@ function resetStaleRunningPackets(sprint, persist) {
     packet.lastError = reason;
     packet.finishedAt = Date.now();
     if (!packet.sessionId && packet.worktree) packet.sessionId = readSessionFile(packet.worktree);
+    // The old lease belonged to the dead runner (possibly already orphaned by
+    // the supervisor). Clear it so runOnePacket re-acquires a fresh lease on
+    // the preserved worktree instead of trusting a dead lease id.
+    packet.worktreeLeaseId = null;
+    packet.leaseStoreDir = null;
     reset += 1;
   }
   if (reset) {
@@ -1448,14 +1515,22 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
     const root = sprint.worktreeRoot || path.join(sprintStoreDir(env), sprint.sprintId);
     packet.worktree = packet.worktree || path.join(root, "workbenches", packet.id);
     if (!isInsideWorktree(packet.worktree)) {
+      const restore = resumingInterrupted ? await resolvePacketRestoreRef({ sprint, packet }) : null;
+      const baseRef = restore?.ref || sprint.baseSha;
       const leaseInfo = ensureWorktreeLease({ sprint, env, worktree: packet.worktree, packetId: packet.id, kind: "packet", branch: packet.branch, metadata: { mode: sprint.mode ?? null } });
       packet.worktreeLeaseId = leaseInfo.lease.leaseId;
       packet.leaseStoreDir = leaseInfo.dispatchDir;
       try {
-        await (deps.ensureWorktreeAsync ?? ensureWorktreeAsync)({ repo: sprint.repoRoot, baseRef: sprint.baseSha, worktree: packet.worktree, label: packet.id });
+        await (deps.ensureWorktreeAsync ?? ensureWorktreeAsync)({ repo: sprint.repoRoot, baseRef, worktree: packet.worktree, label: packet.id });
       } catch (err) {
         releasePacketLease({ sprint, packet, env });
         throw err;
+      }
+      if (restore && restore.source !== "base") {
+        packet.recoveryLog = [...(Array.isArray(packet.recoveryLog) ? packet.recoveryLog : []), {
+          at: Date.now(), scope: "packet", action: "restore-worktree-ref", source: restore.source, sha: restore.sha ?? restore.ref, worktree: packet.worktree,
+        }].slice(-50);
+        persist();
       }
     } else if (!packet.worktreeLeaseId) {
       const leaseInfo = ensureWorktreeLease({ sprint, env, worktree: packet.worktree, packetId: packet.id, kind: "packet", branch: packet.branch, metadata: { mode: sprint.mode ?? null } });
@@ -2011,11 +2086,17 @@ async function runRun({ flags, deps = {} }) {
   let storagePrune = null;
   let systemicPause = null;
   try {
+    // Preserve worktrees of resumable packets BEFORE sweeping orphan leases.
+    // Otherwise a crashed runner's dead lease takes the packet's uncommitted
+    // WIP down with it and the retried session resumes in an empty tree.
+    const keepWorktrees = resumableWorktreePaths(sprint.packets);
+    let preservedWorktrees = 0;
+    try { preservedWorktrees = releaseResumableWorktreeLeases(sprint, env); } catch { /* keepWorktrees still protects */ }
     // Reclaim worktrees leased by crashed/killed runners before starting new
     // work. Leases are the hard ownership record for worktree lifecycle.
     let leaseSweep = null;
     try {
-      leaseSweep = sweepOrphanLeases({ dispatchDir, removeWorktrees: true });
+      leaseSweep = sweepOrphanLeases({ dispatchDir, removeWorktrees: true, keepWorktrees });
       if (leaseSweep.swept.length) {
         sprint.leaseSweep = { at: Date.now(), swept: leaseSweep.swept.length, active: leaseSweep.active };
         persist();
@@ -2027,6 +2108,7 @@ async function runRun({ flags, deps = {} }) {
     // packet left in the record is from a crashed/killed runner. Requeue it as
     // interrupted so it resumes in the same worktree + same ACP session.
     resetStale = resetStaleRunningPackets(sprint, persist);
+    if (preservedWorktrees) persist();
     const a2aFlush = await flushA2APending({ sprint, env, fetchImpl: deps.fetch ?? null, persist });
     try {
       storagePrune = pruneDoubaoAcpLocalStorage({ env, sprintRoot: dir ?? sprint._recordDir ?? sprintStoreDir(env) });
@@ -2168,10 +2250,24 @@ async function runRun({ flags, deps = {} }) {
         // see earlier packets' changes and are far less likely to conflict.
         const integrationHead = tryGit(sprint.repoRoot, ["rev-parse", "--verify", `refs/heads/${integrationBranch}`]);
         const repoHead = tryGit(sprint.repoRoot, ["rev-parse", "--verify", "HEAD"]);
-        const baseRef = integrationHead || repoHead || sprint.baseSha;
+        let baseRef = integrationHead || repoHead || sprint.baseSha;
+        // A resumed packet must get its own interrupted tree back before the
+        // ACP session says "继续"; recreating from integration HEAD would wipe
+        // the WIP the session is about to continue editing.
+        let restore = null;
+        if (packet.wipSnapshot?.sha || ["interrupted", "verify_failed", "failed"].includes(packet.status)) {
+          restore = await resolvePacketRestoreRef({ sprint, packet });
+          if (restore.source !== "base") baseRef = restore.ref;
+        }
         try {
           const reused = await takePooledWorktree(packet, baseRef);
           if (!reused) await ensureWorktreeAsyncImpl({ repo: sprint.repoRoot, baseRef, worktree: packet.worktree, label: packet.id });
+          if (restore && restore.source !== "base") {
+            packet.recoveryLog = [...(Array.isArray(packet.recoveryLog) ? packet.recoveryLog : []), {
+              at: Date.now(), scope: "packet", action: "restore-worktree-ref", source: restore.source, sha: restore.sha ?? restore.ref, worktree: packet.worktree,
+            }].slice(-50);
+            persist();
+          }
         } catch (err) {
           releasePacketLease({ sprint, packet, env });
           throw err;

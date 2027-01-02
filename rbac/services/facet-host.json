@@ -2,7 +2,7 @@
   "schema": "rbac-service/v1",
   "service": "facet-host",
   "title": "Facet / 壹座宿主 API（/api/* 写路由自动收编）",
-  "description": "宿主 facet/platform 的 /api/* 业务面：522 条写 + 568 条读（写路由不含 /api/rbac 控制面与已手写映射的 acp-chat/packs，读路由含 /api/* 只读路径）；由 scripts/rbac-host-wire-gen.mjs 从源码路由确定生成，资源为 api:facet-host/<action>。",
+  "description": "宿主 facet/platform 的 /api/* 业务面：522 条写 + 569 条读（写路由不含 /api/rbac 控制面与已手写映射的 acp-chat/packs，读路由含 /api/* 只读路径）；由 scripts/rbac-host-wire-gen.mjs 从源码路由确定生成，资源为 api:facet-host/<action>。",
   "domain": "facet",
   "kind": "internal",
   "owner": "platform",
@@ -99,6 +99,13 @@
       "kind": "read",
       "method": "GET",
       "path": "/api/abilities/channels/events"
+    },
+    {
+      "name": "abilities-cloud-access-actions",
+      "title": "GET /api/abilities/cloud-access/actions",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/abilities/cloud-access/actions"
     },
     {
       "name": "abilities-cloud-access-catalog",
@@ -7670,6 +7677,7 @@
         "abilities-id-versions-version",
         "abilities-id-versions-version-lifecycle",
         "abilities-channels-events",
+        "abilities-cloud-access-actions",
         "abilities-cloud-access-catalog",
         "abilities-cloud-access-devices-get",
         "abilities-cloud-access-grants-get",
@@ -8244,6 +8252,7 @@
         "abilities-id-versions-version",
         "abilities-id-versions-version-lifecycle",
         "abilities-channels-events",
+        "abilities-cloud-access-actions",
         "abilities-cloud-access-catalog",
         "abilities-cloud-access-decide",
         "abilities-cloud-access-devices-get",
