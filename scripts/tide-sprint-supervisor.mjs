@@ -416,8 +416,10 @@ function spawnWorkstreamRunner({ runId, workstreamId, repoDir, mode, capacity: r
   const entry = { runId, workstreamId, pid: child.pid, mode: mode || null, startedAt, logFile: wsLogFile, supervisorPid: process.pid, verifyCommand: runVerifyCommand || null };
   runners.set(runId, entry);
   writeWorkstreamRunners(runners);
+  let tail = "";
   const onData = (chunk) => {
     try { logStream.write(chunk); } catch { /* ignore */ }
+    tail = (tail + chunk.toString("utf8")).slice(-256 * 1024);
   };
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
@@ -431,8 +433,17 @@ function spawnWorkstreamRunner({ runId, workstreamId, repoDir, mode, capacity: r
       writeWorkstreamRunners(current);
     }
     const elapsed = Date.now() - startedAt;
-    log(`workstream runner exited workstream=${workstreamId} run=${runId} code=${code ?? signal} elapsed=${Math.round(elapsed / 1000)}s`);
-    if (workstream?.id) state.workstreamCooldown = { ...(state.workstreamCooldown || {}), [workstream.id]: Date.now() + (code === 0 ? 2000 : 30000) };
+    // 冷却不能只看退出码：loop 最后一行 JSON 里的 systemicPause（harness 级熔断，
+    // 例 doubao 共享 js-service 起不来的 10 分钟冷却）得照它等，否则一退出就
+    // 2 秒重起，把冷却吃光、整轮空转（实测 2027-01-02 06:49–08:46 空转了几十轮）。
+    const parsed = parseJsonLine(tail);
+    const rec = readJson(path.join(storeDir, `${runId}.json`));
+    let cooldownMs = code === 0 ? 2000 : 30000;
+    let reason = code === 0 ? "completed" : `exit_${code ?? signal ?? "unknown"}`;
+    const pauseCd = systemicPauseCooldown(parsed, rec);
+    if (pauseCd) { cooldownMs = pauseCd.cooldownMs; reason = pauseCd.reason; }
+    log(`workstream runner exited workstream=${workstreamId} run=${runId} code=${code ?? signal} elapsed=${Math.round(elapsed / 1000)}s reason=${reason} cooldown=${Math.round(cooldownMs / 1000)}s`);
+    if (workstream?.id) state.workstreamCooldown = { ...(state.workstreamCooldown || {}), [workstream.id]: Date.now() + cooldownMs };
   };
   child.on("error", (err) => settle(null, String(err?.message || "error")));
   child.on("close", (code, signal) => settle(code, signal));
@@ -446,6 +457,20 @@ function parseJsonLine(stdout) {
     try { parsed = JSON.parse(lines[i]); break; } catch { /* keep looking */ }
   }
   return parsed;
+}
+
+// sprint loop 退出时的 systemPause 冷却（tide / workstream 两条路径共用）。
+// harness_unavailable（例 doubao 共享 js-service 起不来）按 loop 给的 harness
+// 级 cooldownMs（默认 10 分钟，夹 60s..1h）；其它 systemic 熔断 60s。
+// 返回 null 表示不是熔断退出。
+function systemicPauseCooldown(parsed, rec) {
+  const pause = parsed?.systemicPause ?? null;
+  if (!pause && rec?.status !== "paused_systemic_acp") return null;
+  const wanted = Number(pause?.cooldownMs);
+  if (pause?.reason === "harness_unavailable" && Number.isFinite(wanted) && wanted > 0) {
+    return { cooldownMs: Math.min(Math.max(wanted, 60000), 60 * 60 * 1000), reason: "paused_harness_unavailable" };
+  }
+  return { cooldownMs: 60000, reason: "paused_systemic_acp" };
 }
 
 async function runFacetJson(args, timeoutMs = 180000, { cwd = null, env: childEnv = null } = {}) {
@@ -611,8 +636,14 @@ async function tickWorkstreams(workstreams) {
       continue;
     }
     const active = records.filter((r) => r.workstreamId === ws.id && isUnfinished(r));
+    // 冷却期（harness 熔断 10 分钟 / 无缺口等）里不重起 unfinished run 的
+    // runner：以前只在 needsMore 分支看 workstreamCooldown，这条「有 run 没
+    // runner」的路径不看，熔断退出后 2 秒就又拉起一轮，冷却形同虚设。
+    const coolingUntil = Number(state.workstreamCooldown?.[ws.id] || 0);
+    const cooling = Date.now() < coolingUntil;
     for (const rec of active) {
       if (runners.has(rec.sprintId)) continue;
+      if (cooling) break;
       const baseCapacity = ws.strategy === "per-item" || rec.runKind === "item"
         ? 1
         : clampConcurrency(ws.maxSlots, slotTarget, slotTarget);
@@ -805,18 +836,12 @@ function spawnRunner({ sprintId, reuse, runCapacity = capacity }) {
     if (err) { cooldownMs = 60000; reason = "spawn_error"; }
     else if (code !== 0) { cooldownMs = 60000; reason = `exit_${code ?? signal ?? "unknown"}`; }
     else if (parsed?.lowDisk || rec?.status === "paused_low_disk") { cooldownMs = 180000; reason = "paused_low_disk"; }
-    else if (parsed?.systemicPause || rec?.status === "paused_systemic_acp") {
+    else if (systemicPauseCooldown(parsed, rec)) {
       // harness 运行时不可用（例：doubao 共享服务起不来）：runner 在 systemicPause
       // 里给了 cooldownMs（harness 级停顿），按它等，不再 60s 就重启试探。
-      const pause = parsed?.systemicPause ?? {};
-      const wanted = Number(pause.cooldownMs);
-      if (pause.reason === "harness_unavailable" && Number.isFinite(wanted) && wanted > 0) {
-        cooldownMs = Math.min(Math.max(wanted, 60000), 60 * 60 * 1000);
-        reason = "paused_harness_unavailable";
-      } else {
-        cooldownMs = 60000;
-        reason = "paused_systemic_acp";
-      }
+      const pauseCd = systemicPauseCooldown(parsed, rec);
+      cooldownMs = pauseCd.cooldownMs;
+      reason = pauseCd.reason;
     }
     else if (parsed?.skipped && parsed?.reason === "no runnable packets") {
       const hasWork = (rec?.packets ?? []).some((p) => ["queued", "running", "interrupted", "awaiting_integration"].includes(p.status));
