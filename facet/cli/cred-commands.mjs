@@ -46,7 +46,8 @@ const USAGE = `usage: facet cred <ls|get|resolve|env|ssh|set|rotate|rm|audit|doc
        报运行时/身份/策略来源/条目数；缺运行时退出码 3
   init
        建空 vault + 主密钥（装能力的最后一步，不写任何凭据）
-  mirror init [--note <t>]
+  mirror init [--note <t>] [--hosts h1,h2]
+       登记本节点能收哪些主机的凭据（不给 hosts 就只按 RBAC 裁决）
        生成节点密钥对（私钥只留本机）并把公钥登记进 fleet
   mirror status [--json]
   mirror push [--id <i,..>] [--dry-run] [--json]
@@ -468,7 +469,10 @@ export async function runCredCommand(argv, { env = process.env, out = process.st
           const opened = await openMirror({ env, vault, ownerPrincipal, out, err, json });
           if (opened.error) return opened.error;
           try {
-            const reg = await opened.mirror.register({ note: flags.note ?? existing.note ?? null });
+            const reg = await opened.mirror.register({
+              note: flags.note ?? existing.note ?? null,
+              hosts: flags.hosts ? csv(flags.hosts) : null,
+            });
             if (json) emit({ ok: true, reused: true, ...reg, keyFile: existing.file });
             else out.write(`node registered: ${reg.nodeId} (${reg.fingerprint}, key reused)\n`);
             return 0;
@@ -487,7 +491,7 @@ export async function runCredCommand(argv, { env = process.env, out = process.st
           return opened.error;
         }
         try {
-          const reg = await opened.mirror.register({ note: flags.note ?? null });
+          const reg = await opened.mirror.register({ note: flags.note ?? null, hosts: flags.hosts ? csv(flags.hosts) : [] });
           logger({ event: "cred.mirror.register", principal, nodeId: reg.nodeId, fingerprint: reg.fingerprint });
           if (json) emit({ ok: true, ...reg, keyFile: file });
           else out.write(`node registered: ${reg.nodeId} (${reg.fingerprint})\nkey file: ${file}\n`);
