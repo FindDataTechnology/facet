@@ -324,7 +324,13 @@ function rejectUnauthenticated(_req, res) {
   return res.status(401).json({ error: "Authentication required", loginUrl: "/auth/login" });
 }
 
-const registry = createPackRegistry({ file: path.join(DATA_ROOT, "packs.db") });
+const registry = createPackRegistry({
+  file: path.join(DATA_ROOT, "packs.db"),
+  // Publish fan-out reaches direct registry calls too (scripts, ops sessions),
+  // not just POST /api/packs. `plazaExport` is declared further down; any
+  // publish happens long after module init, so the closure is safe.
+  onPublished: () => plazaExport?.trigger?.(),
+});
 const creatorGroups = splitGroups(process.env.PACK_CREATOR_GROUPS, "creators");
 const adminGroups = splitGroups(process.env.ADMIN_GROUPS, "");
 

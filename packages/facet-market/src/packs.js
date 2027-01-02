@@ -21,7 +21,7 @@
 // and createPublishRateLimiter() caps the publish rate per author.
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { openFacetDatabase } from "../../../lib/facet-pg-store.js";
 import express from "express";
@@ -148,9 +148,34 @@ export function ownerOfFromEnv() {
   };
 }
 
-export function createPackRegistry({ file, ownerOf = ownerOfFromEnv() }) {
+export function createPackRegistry({ file, ownerOf = ownerOfFromEnv(), onPublished = null }) {
   mkdirSync(path.dirname(file), { recursive: true });
   const { db, backend } = openFacetDatabase({ file, label: "packs" });
+  // A legacy SQLite file under DATA_ROOT is DEAD WEIGHT once Postgres owns the
+  // store: openFacetDatabase ignores `file` entirely in PG mode (returns
+  // file:null), so editing it changes nothing while looking like it should.
+  // Found live 2027-01-02: the whole first pass of the official-author
+  // migration was applied to /data/facet/packs.db and produced zero visible
+  // effect. Say it out loud at boot instead of leaving the trap armed.
+  if (backend === "pg" && file && existsSync(file)) {
+    console.warn(
+      `[facet-market] backend=pg 忽略遗留 sqlite ${file}（真源是 Postgres，改它不会生效）`,
+    );
+  }
+  // Every committed publish leaves through ONE fan-out, whoever called it: the
+  // HTTP route or a direct registry call from a script/ops session. Export
+  // surfaces (marketplace.json, plaza generated/) used to refresh only on the
+  // HTTP path, so a direct registry.publishVersion left them silently stale
+  // (found live 2027-01-02: a pack renamed to 千面工作台 stayed old in exports).
+  const notifyPublished = (payload) => {
+    if (typeof onPublished !== "function") return;
+    try {
+      const out = onPublished(payload);
+      if (out && typeof out.then === "function") out.catch(() => {});
+    } catch {
+      // A listener must never fail a publish that already committed.
+    }
+  };
   // Ownership is compared in the official-author namespace, so a historical
   // upload account and the canonical author are the same publisher.
   const sameOwner = (a, b) => ownerOf(a) === ownerOf(b);
@@ -775,9 +800,9 @@ export function createPackRegistry({ file, ownerOf = ownerOfFromEnv() }) {
         pricing?.kind ?? null,
         pricing?.kind === "period" ? pricing?.periodDays ?? null : null,
       );
+      notifyPublished({ id, version: 1 });
       return { id, version: 1 };
     },
-
     // Subsequent publish: author-checked append of the next version. Stored
     // versions are immutable — this is the only write path that touches one.
     // Atomic version allocation (openspec: atomic-pack-version-publish): the
@@ -839,6 +864,7 @@ export function createPackRegistry({ file, ownerOf = ownerOfFromEnv() }) {
         });
         try {
           tx();
+          notifyPublished({ id, version });
           return { id, version };
         } catch (e) {
           const isUnique = e?.code === "SQLITE_CONSTRAINT" && /UNIQUE constraint failed/.test(e?.message ?? "");
