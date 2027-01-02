@@ -2,7 +2,7 @@
   "schema": "rbac-service/v1",
   "service": "facet-host",
   "title": "Facet / 壹座宿主 API（/api/* 写路由自动收编）",
-  "description": "宿主 facet/platform 的 /api/* 业务面：521 条写 + 566 条读（写路由不含 /api/rbac 控制面与已手写映射的 acp-chat/packs，读路由含 /api/* 只读路径）；由 scripts/rbac-host-wire-gen.mjs 从源码路由确定生成，资源为 api:facet-host/<action>。",
+  "description": "宿主 facet/platform 的 /api/* 业务面：522 条写 + 567 条读（写路由不含 /api/rbac 控制面与已手写映射的 acp-chat/packs，读路由含 /api/* 只读路径）；由 scripts/rbac-host-wire-gen.mjs 从源码路由确定生成，资源为 api:facet-host/<action>。",
   "domain": "facet",
   "kind": "internal",
   "owner": "platform",
@@ -1933,6 +1933,20 @@
       "kind": "read",
       "method": "GET",
       "path": "/api/connector/tenant-overview"
+    },
+    {
+      "name": "credentials",
+      "title": "GET /api/credentials",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/credentials"
+    },
+    {
+      "name": "credentials-id-reveal",
+      "title": "POST /api/credentials/{id}/reveal",
+      "kind": "create",
+      "method": "POST",
+      "path": "/api/credentials/{id}/reveal"
     },
     {
       "name": "credentials-degraded",
@@ -7782,6 +7796,7 @@
         "connector-providers",
         "connector-role-mappings",
         "connector-tenant-overview",
+        "credentials",
         "credentials-degraded",
         "cron-get",
         "custody-backups",
@@ -8483,6 +8498,8 @@
         "connector-role-mappings-role-delete",
         "connector-role-mappings-role-put",
         "connector-tenant-overview",
+        "credentials",
+        "credentials-id-reveal",
         "credentials-degraded",
         "cron-get",
         "cron-post",
