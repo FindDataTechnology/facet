@@ -90,8 +90,35 @@ try {
         const when = r.createdAt ? new Date(r.createdAt).toISOString().slice(11, 19) : "-";
         console.log(`${when}\t${r.nodeId}\t${r.action}\t${r.state}\t${r.actionId}`);
       }
+  } else if (cmd === "acks") {
+    const out = await service.listChainAcks({ nodeId: opts.node ?? null });
+    if (json) console.log(JSON.stringify(out, null, 2));
+    else if (!out.data?.length) console.log("还没有结案的链断点");
+    else
+      for (const a of out.data) {
+        const when = a.acknowledgedAt ? new Date(a.acknowledgedAt).toISOString().slice(0, 19).replace("T", " ") : "-";
+        console.log(`${a.nodeId}\t${a.at}\t${a.code}\t${when}\t${a.note ?? ""}`);
+      }
+  } else if (cmd === "ack-chain") {
+    // 对已取证的历史断点下结论（不删记录，只记"这件事有人看过并定性"）。
+    if (!opts.node || !opts.at) {
+      console.error("用法: node scripts/ops-cli.mjs ack-chain --node <nodeId> --at <毫秒时间戳> [--code CHAIN_FORK] [--note 结论]");
+      process.exitCode = 1;
+    } else {
+      // 结案会写表：先确保表在（CLI 可能先于 broker 的 ensureSchema 跑，幂等 DDL）
+      await service.ensureSchema();
+      const out = await service.ackChain({
+        nodeId: String(opts.node),
+        at: Number(opts.at),
+        code: opts.code ? String(opts.code) : "CHAIN_FORK",
+        forkOf: opts["fork-of"] ? String(opts["fork-of"]) : null,
+        note: opts.note ? String(opts.note) : null,
+      });
+      console.log(json ? JSON.stringify(out, null, 2) : out.ok ? `已结案：${out.nodeId}@${out.at} ${out.code}` : `结案失败：${out.reason}`);
+      if (out.ok === false) process.exitCode = 1;
+    }
   } else {
-    console.error(`未知命令: ${cmd}（可用 nodes / verdict / events / identities / actions / requests）`);
+    console.error(`未知命令: ${cmd}（可用 nodes / verdict / events / identities / actions / requests / acks / ack-chain）`);
     process.exitCode = 1;
   }
 } finally {

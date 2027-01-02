@@ -423,11 +423,24 @@ const opsLedger = opsPool
     }
   : null;
 // CA 必须跨重启稳定：换了 CA，所有已签发凭据同时验签失败，表现出来就是"机器集体掉线"。
+// 启动期 PG 可能瞬时超时（机队同时上报、巡检压着、PG 刚起），一次失败就永久关掉运维能力
+// 等于"这次起得慢就再也看不见机器"。所以这里退避重试；仍失败才如实说未接线。
 const opsAuthority = opsLedger
-  ? await loadOrCreateAuthority({ query: opsLedger.query, exec: opsLedger.exec }).catch((e) => {
-      console.warn("[ops] CA 载入失败，运维能力不接线（不放行任何签发）:", e.message);
-      return null;
-    })
+  ? await (async () => {
+      const delays = [1000, 2000, 4000, 8000, 15000];
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await loadOrCreateAuthority({ query: opsLedger.query, exec: opsLedger.exec });
+        } catch (e) {
+          if (attempt >= delays.length) {
+            console.warn("[ops] CA 载入失败，运维能力不接线（不放行任何签发）:", e.message);
+            return null;
+          }
+          console.warn(`[ops] CA 载入失败第 ${attempt + 1} 次，${delays[attempt]}ms 后重试:`, e.message);
+          await new Promise((r) => setTimeout(r, delays[attempt]));
+        }
+      }
+    })()
   : null;
 const opsService =
   opsLedger && opsAuthority
