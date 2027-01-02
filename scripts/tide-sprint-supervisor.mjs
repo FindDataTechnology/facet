@@ -41,6 +41,10 @@ const storeDir = env.FACET_SPRINT_DIR ? path.resolve(env.FACET_SPRINT_DIR) : pat
 const supervisorPidFile = path.join(dispatchDir, "sprint-supervisor.pid");
 const runnerPidFile = path.join(dispatchDir, "sprint-runner.pid");
 const runnerStateFile = path.join(dispatchDir, "sprint-runner.json");
+// workstream 冷却（harness 熔断 10 分钟等）要跨 supervisor 重启存活：runtime
+// 滚版 / launchd 重起 supervisor 后 state 内存清空，以前就立刻又拉起 loop
+// （实测 2027-01-02 01:24 滚版后冷却被无视）。落盘在 dispatchDir 里。
+const cooldownStateFile = path.join(dispatchDir, "sprint-supervisor-cooldown.json");
 const runnersStateFile = path.join(dispatchDir, "sprint-runners.json");
 const workstreamRunnerFile = path.join(dispatchDir, "workstream-runners.json");
 const workstreamsDir = path.join(dispatchDir, "workstreams");
@@ -102,8 +106,40 @@ const state = {
   cooldownUntil: 0,
   lastMode: null,
   lastTickAt: null,
-  workstreamCooldown: {},
+  workstreamCooldown: loadWorkstreamCooldowns(),
 };
+
+/** 读回落盘的 workstream 冷却（只保留还没过期的）；文件不存在/坏了 → {}。 */
+function loadWorkstreamCooldowns() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(cooldownStateFile, "utf8"));
+    const raw = saved?.workstreamCooldown && typeof saved.workstreamCooldown === "object" ? saved.workstreamCooldown : {};
+    const now = Date.now();
+    const out = {};
+    for (const [id, until] of Object.entries(raw)) {
+      const n = Number(until);
+      if (n > now) out[id] = n;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** 设一个 workstream 的冷却（写到该时刻的 epoch ms）并落盘。 */
+function setWorkstreamCooldown(wsId, until) {
+  if (!wsId) return;
+  const now = Date.now();
+  const next = {};
+  for (const [id, t] of Object.entries(state.workstreamCooldown || {})) {
+    if (Number(t) > now) next[id] = Number(t);
+  }
+  next[wsId] = until;
+  state.workstreamCooldown = next;
+  try {
+    writeJsonAtomic(cooldownStateFile, { workstreamCooldown: next, supervisorPid: process.pid, updatedAt: now });
+  } catch { /* best effort */ }
+}
 
 function log(line) {
   console.log(`${new Date().toISOString()} [sprint-supervisor] ${line}`);
@@ -443,7 +479,7 @@ function spawnWorkstreamRunner({ runId, workstreamId, repoDir, mode, capacity: r
     const pauseCd = systemicPauseCooldown(parsed, rec);
     if (pauseCd) { cooldownMs = pauseCd.cooldownMs; reason = pauseCd.reason; }
     log(`workstream runner exited workstream=${workstreamId} run=${runId} code=${code ?? signal} elapsed=${Math.round(elapsed / 1000)}s reason=${reason} cooldown=${Math.round(cooldownMs / 1000)}s`);
-    if (workstream?.id) state.workstreamCooldown = { ...(state.workstreamCooldown || {}), [workstream.id]: Date.now() + cooldownMs };
+    if (workstream?.id) setWorkstreamCooldown(workstream.id, Date.now() + cooldownMs);
   };
   child.on("error", (err) => settle(null, String(err?.message || "error")));
   child.on("close", (code, signal) => settle(code, signal));
@@ -702,11 +738,11 @@ async function tickWorkstreams(workstreams) {
       });
       const parsed = res.parsed;
       if (!res.ok) {
-        state.workstreamCooldown = { ...(state.workstreamCooldown || {}), [ws.id]: Date.now() + 60000 };
+        setWorkstreamCooldown(ws.id, Date.now() + 60000);
         log(`workstream tick failed ${ws.id}: ${res.error || "no output"}`);
       } else if (!parsed.created?.length) {
         const wait = parsed.reason === "no_gaps" ? 600000 : 30000;
-        state.workstreamCooldown = { ...(state.workstreamCooldown || {}), [ws.id]: Date.now() + wait };
+        setWorkstreamCooldown(ws.id, Date.now() + wait);
       } else {
         for (const c of parsed.created) {
           spawnWorkstreamRunner({

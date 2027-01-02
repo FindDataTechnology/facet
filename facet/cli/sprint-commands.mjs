@@ -104,8 +104,7 @@ import {
   decideSprintGate,
   failureInfoOfPacket,
 } from "../../lib/facet-sprint.js";
-import { classifyHarnessFailure, harnessInitGateLimit } from "../../lib/harness-failure-profiles.js";
-import { createAcpInitGate } from "../../lib/acp-init-gate.js";
+import { classifyHarnessFailure } from "../../lib/harness-failure-profiles.js";
 
 const BOOLEAN_FLAGS = new Set(["json", "help", "dry-run", "include-changes", "include-planned", "retry-failed", "force", "no-blueprints", "no-changes", "no-domain-patterns", "auto-integrate", "no-auto-integrate", "auto-land", "no-auto-land", "no-auto-verify", "no-auto-cleanup", "no-push", "revoke", "no-history", "all-sprints", "clear", "write", "fill", "approve", "reset", "observe", "land", "all", "prune-branches", "apply", "include-dirty"]);
 // Candidate ids already covered by a prior/active sprint in these states are
@@ -120,9 +119,6 @@ const PLANNED_SKIP_STATUSES = new Set(["queued", "running", "awaiting_integratio
 const PLANNED_REPLAN_FAILURE_STATUSES = new Set(["merge_conflict", "verify_failed"]);
 const INTEGRATION_ATTENTION_STATUSES = new Set(["merge_conflict", "verify_failed"]);
 const NOISE_PATHS = new Set([".facet-chat-session.json", ".facet-acp-sessions.json"]);
-// 单 harness 的 ACP 初始化闸（doubao 的共享 js-service 扛不住 18 路并发
-// initialize，画像里声明了 initGate.limit=1；其它 harness 不加闸，直通）。
-const acpInitGate = createAcpInitGate();
 
 function governanceOfSprint(sprint, env = process.env) {
   const existing = sprint?.modeSnapshot?.governance ?? sprint?.modePlugin?.governance ?? null;
@@ -1067,13 +1063,12 @@ function readSessionFile(worktree) {
   } catch { return null; }
 }
 
-function spawnFacetTurn({ facetScript, args, cwd, timeoutMs, env = process.env, onSpawn = null }) {
+function spawnFacetTurn({ facetScript, args, cwd, timeoutMs, env = process.env }) {
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
     let timedOut = false;
     const child = spawn(process.execPath, [facetScript, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    try { onSpawn?.(child); } catch { /* 观察钩子不能打断 turn */ }
     const timer = setTimeout(() => {
       timedOut = true;
       try { child.kill("SIGTERM"); } catch { /* ignore */ }
@@ -1123,47 +1118,13 @@ async function defaultTurn({ sprint, packet, harness, timeoutMs, prompt, resume,
     childEnv.FACET_SPRINT_ABILITY_SKILLS = (packet.abilityBinding.skills ?? []).join(",");
     if (packet.abilityBinding.note) childEnv.FACET_SPRINT_ABILITY_NOTE = packet.abilityBinding.note;
   }
-  // 单 harness 的 ACP 初始化闸（画像里声明 initGate 的 harness 才加闸，其它直通）：
-  // 同一 harness 同时只放 limit 个 `facet chat` 做 initialize；会话文件被写新
-  // （facet.js 在 openAcpSession 成功后立刻 persistChatSessionId）或这个 turn
-  // 结束（finally）就把名额放给下一个。起来之后并发照旧，不受影响。
-  const releaseInitGate = await acpInitGate.acquire(harness, harnessInitGateLimit(harness));
-  let initWatchTimer = null;
-  try {
-    const out = await spawnFacetTurn({
-      facetScript: script,
-      args,
-      cwd: sprint.repoRoot,
-      timeoutMs,
-      env: childEnv,
-      onSpawn: () => {
-        const sessionFile = path.join(packet.worktree, ".facet-chat-session.json");
-        // 以 spawn 前那一刻的 mtime 为基线：子进程起来后（新建或 resume 都算）
-        // persistChatSessionId 会把文件重写一次，mtime 变了就说明 initialize 过了。
-        let before = -1;
-        try { before = fs.statSync(sessionFile).mtimeMs; } catch { /* 还没有会话文件 */ }
-        initWatchTimer = setInterval(() => {
-          try {
-            if (fs.statSync(sessionFile).mtimeMs > before) {
-              clearInterval(initWatchTimer);
-              initWatchTimer = null;
-              releaseInitGate();
-            }
-          } catch { /* 还没写，继续等 */ }
-        }, 500);
-        initWatchTimer.unref?.();
-      },
-    });
-    if (!out.result && out.ok) {
-      const sid = readSessionFile(packet.worktree);
-      if (sid) out.result = { ok: true, sessionId: sid, text: out.stdout.slice(-1200) };
-    }
-    if (!out.result && out.ok) out.result = { ok: false, text: out.stdout.slice(-600) };
-    return out;
-  } finally {
-    if (initWatchTimer) clearInterval(initWatchTimer);
-    releaseInitGate();
+  const out = await spawnFacetTurn({ facetScript: script, args, cwd: sprint.repoRoot, timeoutMs, env: childEnv });
+  if (!out.result && out.ok) {
+    const sid = readSessionFile(packet.worktree);
+    if (sid) out.result = { ok: true, sessionId: sid, text: out.stdout.slice(-1200) };
   }
+  if (!out.result && out.ok) out.result = { ok: false, text: out.stdout.slice(-600) };
+  return out;
 }
 
 function usageNumberOf(usage, keys) {

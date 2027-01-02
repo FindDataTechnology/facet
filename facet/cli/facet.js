@@ -98,6 +98,7 @@ import * as skillRouter from "../../skill-materialize.js";
 // effectiveMcpTools the deploy gate uses — two surfaces, one definition.
 import { roleSkillReport } from "../../lib/agent-serving.js";
 import { effectiveMcpSurface, effectiveMcpTools } from "../../lib/pack-manifest.js";
+import { harnessInitGateLimit, harnessProfileKey } from "../../lib/harness-failure-profiles.js";
 import { budgetSkillPrompt, formatSkillPromptLine } from "../../scripts/lib/skill-prompt-budget.mjs";
 // 插件清单（openspec: facet-plugin-host，ADR-0007）：CLI 与宿主共用同一份逻辑，
 // 免得「命令行看到的」和「服务装上的」是两套判定。
@@ -9016,6 +9017,12 @@ export async function openAcpSession({ work, credential, model: requestedModel =
     spawnEnv = wrapped.env;
     sandboxEnforcement = wrapped.enforcement;
   }
+  // ACP initialize 闸（lib/acp-init-gate.js）：画像里声明了 initGate 的 harness
+  // （doubao limit=1）同一个时刻只放一个会话做「拉起子进程 + initialize 握手」。
+  // 注意 createSession 是惰性的——握手发生在第一次 session.turn 里（adapter.start()），
+  // 所以这个闸会随 spawnSpec 传进 AcpHarnessAdapter.start()，由它 acquire/release，
+  // 不能在这里（openAcpSession 返回时）就放行。
+  const initGateLimit = harnessInitGateLimit(harness);
   const session = createSession({
     harness: createHarnessRegistry({
       adapters: { [CHAT_ACP_HARNESS]: (options) => new AcpHarnessAdapter({ ...options, log: quietHarnessLog() }) },
@@ -9032,6 +9039,7 @@ export async function openAcpSession({ work, credential, model: requestedModel =
       env: spawnEnv,
       provider: "anthropic",
       model,
+      ...(initGateLimit ? { acpInitGate: { key: harnessProfileKey(harness), limit: initGateLimit } } : {}),
       // codex-acp 通过 argv `-c model=...` 在启动时已拿到模型；ACP set_config_option
       // 的 tuple 形（["anthropic", model]）会被它当字面模型名，反而弄坏请求。
       ...(harness === "codex" ? { acpModelAtBoot: true } : {}),

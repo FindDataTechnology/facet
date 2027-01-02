@@ -24,6 +24,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { createServer } from "node:http";
 import { createRequestMetrics } from "./request-metrics.js";
 import { healthPayload } from "./runtime-info.js";
 import { TURN_TIMEOUT_MS } from "./task-thread-replier.js";
@@ -67,6 +68,7 @@ import { sendDomainsCatalog } from "../packages/facet-runtime/src/index.js";
 import { registerSessionRoutes } from "./session-routes.js";
 import { registerAcpChatRoutes } from "./acp-chat.js";
 import { localIdentityPosture, localIdentity, registerBoardRoutes } from "./board-dispatch.js";
+import { listenWithRetry } from "./bind-retry.js";
 import { registerTideOverviewRoutes, registerTideConfigRoute, tideDbPath } from "./tide-overview-routes.js";
 import { registerSprintRoutes } from "./sprint-routes.js";
 import { registerAssistantRoutes, readRetroFromDb } from "./assistant-routes.js";
@@ -1633,7 +1635,20 @@ function onListening() {
 }
 // HOST is explicit when set (facet board pins 127.0.0.1); otherwise the historical
 // every-interface bind stays, and the identity fallback stays OFF with it.
-const server = HOST ? app.listen(PORT, HOST, onListening) : app.listen(PORT, onListening);
+// hostNetwork 单副本（strategy: Recreate）：旧进程只要还占着 PORT 几十秒，直接崩就会
+// 被 kubelet 反复重启，把端口交接放大成几分钟 502。这里改成「等端口」，超时才退出。
+const server = createServer(app);
+listenWithRetry(server, {
+  port: PORT,
+  host: HOST,
+  retryMs: Number(process.env.FACET_BIND_RETRY_MS || 90000),
+  intervalMs: Number(process.env.FACET_BIND_RETRY_INTERVAL_MS || 2000),
+  onListening,
+  onFatal: (err) => {
+    console.error(`[facet] bind ${HOST ?? "0.0.0.0"}:${PORT} 失败：${err?.message}`);
+    process.exit(1);
+  },
+});
 // 跨机对外入口的节点代理隧道（/agent 的 WS upgrade）。要先于 chat relay 注册：
 // 它接管 /agent 并在 socket 上打标记，chat relay 见标记后不再销毁非 "/" 的 upgrade。
 exposeCapability.attachUpgrade(server);
