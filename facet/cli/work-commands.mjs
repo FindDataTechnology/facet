@@ -28,6 +28,8 @@ import {
   recordRuleDecisionForTask,
   summarizeAdmDecision,
   archiveCatalogSnapshot,
+  appendTaskPlanEvent,
+  summarizeTaskPlanEvent,
 } from "../../lib/capability-assembly-service.js";
 import { createWorkEngine, createSessionHarnessExecutor, createToolExecutor, workError } from "../../packages/facet-kernel/src/work.js";
 import { readExecutionPlanRecord } from "../../lib/execution-plan-store.js";
@@ -56,7 +58,7 @@ import {
 } from "./work-session.mjs";
 
 export const WORK_USAGE = [
-  "usage: facet work <declare|import-plan|list|show|ledger|nodes|pause|resume|run-now|cancel|tick|up|audit> [options]",
+  "usage: facet work <declare|import-plan|list|show|ledger|task-plan-events|nodes|pause|resume|run-now|cancel|tick|up|audit> [options]",
   "",
   "  declare --card <path|json> [--now <iso|ms>]",
   "          [--goal <text>] [--role <r>] [--require <id,id>] [--max-tokens N]",
@@ -74,6 +76,7 @@ export const WORK_USAGE = [
   "  list",
   "  show <id>",
   "  ledger [--task <id>]",
+  "  task-plan-events [--task <id>] --out <file.jsonl>",
   "  nodes [--now <iso|ms>] [--prune-stale] [--retire <nodeId>] [--dry-run]",
   "  pause <id>",
   "  resume <id> [--now <iso|ms>]",
@@ -607,6 +610,26 @@ async function cmdDeclare({ flags, deps = {} }) {
         admDecision = { error: String(err?.message ?? err) };
       }
     }
+    // task_plan_event/1 decision snapshot: same best-effort discipline as the
+    // ADM record — decision-time only, never blocks task declaration.
+    let taskPlanEvent = null;
+    if (assembled?.capabilitySet && assembled?.registry) {
+      try {
+        const planRecorded = appendTaskPlanEvent({
+          store: ctx.store,
+          taskId: task.id,
+          capabilitySet: assembled.capabilitySet,
+          registry: assembled.registry,
+          source: "facet.work",
+          domain: typeof card?.domain === "string" && card.domain.trim() ? card.domain : "coding",
+          now,
+          splitGroup: `task:${task.id}`,
+        });
+        taskPlanEvent = summarizeTaskPlanEvent(planRecorded);
+      } catch (err) {
+        taskPlanEvent = { error: String(err?.message ?? err) };
+      }
+    }
     emit(deps, {
       ok: true,
       root: ctx.root,
@@ -627,6 +650,7 @@ async function cmdDeclare({ flags, deps = {} }) {
           }
         : {}),
       ...(admDecision ? { admDecision } : {}),
+      ...(taskPlanEvent ? { taskPlanEvent } : {}),
       ...(calibrated.applied.length ? { verificationCalibrations: calibrated.applied } : {}),
       ...(warnings.length ? { warnings } : {}),
     });
@@ -958,6 +982,22 @@ async function cmdLedger({ flags, positional = [], deps = {} }) {
   }
 }
 
+async function cmdTaskPlanEvents({ flags, positional = [], deps = {} }) {
+  const taskId = strFlag(flags, "task") ?? positional[1] ?? null;
+  const outPath = strFlag(flags, "out");
+  if (!outPath) throw usageError("task-plan-events requires --out <file.jsonl>");
+  const ctx = await buildContext({ flags, deps });
+  try {
+    const rows = ctx.store.listRecords("task_plan", { taskId });
+    fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+    fs.writeFileSync(outPath, rows.map((row) => JSON.stringify(row)).join("\n") + (rows.length ? "\n" : ""), "utf8");
+    emit(deps, { ok: true, root: ctx.root, space: ctx.space, backend: ctx.backend, task: taskId, count: rows.length, out: outPath });
+    return 0;
+  } finally {
+    ctx.store.close();
+  }
+}
+
 async function cmdNodes({ flags, deps = {} }) {
   const ctx = await buildContext({ flags, deps });
   try {
@@ -1205,6 +1245,7 @@ export async function workMain(argv = [], deps = {}) {
       case "list": return await cmdList({ flags, positional, deps });
       case "show": return await cmdShow({ flags, positional, deps });
       case "ledger": return await cmdLedger({ flags, positional, deps });
+      case "task-plan-events": return await cmdTaskPlanEvents({ flags, positional, deps });
       case "nodes": return await cmdNodes({ flags, positional, deps });
       case "pause": return await cmdPause({ flags, positional, deps });
       case "resume": return await cmdResume({ flags, positional, deps });

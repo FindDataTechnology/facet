@@ -7,6 +7,7 @@
 //  3) 不做"看不懂的技术字段堆砌"：一屏讲清「有哪些凭据、覆盖哪台机、什么时候换的」。
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { defaultVaultDir, isLocalOwner, normalizePrincipal, openVault, resolvePrincipal, sessionHint, vaultStatus } from "../lib/credential-vault.js";
 
@@ -29,8 +30,18 @@ function statusOf(env) {
 function principalOf(req, resolveUser) {
   const user = resolveUser?.(req) ?? null;
   if (!user) return { user: null, principal: null };
-  const id = user.email || user.name || user.username || user.id || "local";
+  // 免登录 loopback 身份（via=local，email 是占位串 owner@local）就是"这台机器的主人"：
+  // 不把它换成本机账号，网页读面就会把一个 403 糊在本机人脸上（CLI 侧本来就按 os 账号认人）。
+  const id = user.via === "local" ? osOwner() : user.email || user.name || user.username || user.id || "local";
   return { user, principal: normalizePrincipal(`user:${id}`) };
+}
+
+function osOwner() {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return "owner";
+  }
 }
 
 const scopeText = (scope = {}) => {

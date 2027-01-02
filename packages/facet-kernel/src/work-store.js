@@ -50,7 +50,7 @@ export function workStoreError(code, message, details = {}) {
 }
 
 const LEASE_KINDS = new Set(["task", "tick"]);
-const RECORD_KINDS = new Set(["run", "evidence", "settlement", "ledger", "missed", "decision", "catalog", "transcript"]);
+const RECORD_KINDS = new Set(["run", "evidence", "settlement", "ledger", "missed", "decision", "task_plan", "catalog", "transcript"]);
 
 function assertLeaseKind(kind) {
   if (!LEASE_KINDS.has(kind)) throw workStoreError("INVALID_LEASE_KIND", `unknown lease kind '${kind}' (known: ${[...LEASE_KINDS].join(", ")})`);
@@ -305,7 +305,7 @@ function openSqlite(filePath) {
     },
     append(kind, row) {
       assertRecordKind(kind);
-      const out = stmt.append.run(kind, row.taskId ?? null, Number(row.at ?? Date.now()), JSON.stringify(row));
+      const out = stmt.append.run(kind, row.taskId ?? row.task_id ?? null, Number(row.at ?? Date.now()), JSON.stringify(row));
       return Number(out.lastInsertRowid);
     },
     listRecords(kind, { taskId = null } = {}) {
@@ -489,7 +489,7 @@ function openJsonl(filePath) {
     append(kind, row) {
       assertRecordKind(kind);
       const next = seq + 1;
-      write({ op: "record.append", seq: next, kind, taskId: row.taskId ?? null, at: Number(row.at ?? Date.now()), row });
+      write({ op: "record.append", seq: next, kind, taskId: row.taskId ?? row.task_id ?? null, at: Number(row.at ?? Date.now()), row });
       return next;
     },
     listRecords(kind, { taskId = null } = {}) {
@@ -575,7 +575,7 @@ function openMemory() {
     append(kind, row) {
       assertRecordKind(kind);
       seq += 1;
-      records.push({ seq, kind, taskId: row.taskId ?? null, at: Number(row.at ?? Date.now()), row: JSON.parse(JSON.stringify(row)) });
+      records.push({ seq, kind, taskId: row.taskId ?? row.task_id ?? null, at: Number(row.at ?? Date.now()), row: JSON.parse(JSON.stringify(row)) });
       return seq;
     },
     listRecords(kind, { taskId = null } = {}) {
@@ -870,7 +870,7 @@ function openPostgres(url) {
       assertRecordKind(kind);
       const res = query(
         `INSERT INTO work_records (kind, task_id, at, json) VALUES ($1, $2::text, $3::bigint, $4) RETURNING seq`,
-        [kind, row.taskId ?? null, Number(row.at ?? Date.now()), JSON.stringify(row)],
+        [kind, row.taskId ?? row.task_id ?? null, Number(row.at ?? Date.now()), JSON.stringify(row)],
       );
       return Number(res.rows[0]?.seq);
     },
