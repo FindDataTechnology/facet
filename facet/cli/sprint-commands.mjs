@@ -119,6 +119,8 @@ const PLANNED_SKIP_STATUSES = new Set(["queued", "running", "awaiting_integratio
 const PLANNED_REPLAN_FAILURE_STATUSES = new Set(["merge_conflict", "verify_failed"]);
 const INTEGRATION_ATTENTION_STATUSES = new Set(["merge_conflict", "verify_failed"]);
 const NOISE_PATHS = new Set([".facet-chat-session.json", ".facet-acp-sessions.json"]);
+// 心跳落盘节流（1 个 loop 进程内所有 worker 共享）：见 heartbeat() 处注释。
+let lastSprintHeartbeatPersistAt = 0;
 
 function governanceOfSprint(sprint, env = process.env) {
   const existing = sprint?.modeSnapshot?.governance ?? sprint?.modePlugin?.governance ?? null;
@@ -1177,25 +1179,30 @@ function dirtyEntries(worktree) {
 // after a runner restart). Snapshot the dirty tree into a `wip/<run>/<packet>`
 // branch before the packet is marked failed/interrupted so a later retry, or a
 // human, can always recover it.
-function snapshotPacketWorktree({ sprint, packet, reason = "" }) {
+// 同步 spawnSync 版本在 39k 文件的大仓上每条 git 命令 4–10s（git status 实测
+// 9.4s），会卡住整个 loop 的事件循环：一波 12 个超时包仅快照就要 6+ 分钟才落完
+// 账，期间所有 worker 的退出/定时器全被推迟（2027-01-02 实测超时漂移 31→39 分钟）。
+// 改走异步子进程（gitAsync），git 依旧慢，但不再阻塞其它 worker。
+async function snapshotPacketWorktree({ sprint, packet, reason = "" }) {
   const wt = packet?.worktree;
   if (!wt || !fs.existsSync(wt)) return null;
-  let dirty = [];
-  try { dirty = dirtyEntries(wt); } catch { return null; }
+  const statusOut = await gitAsync(wt, ["status", "--porcelain"], { timeout: 60000 });
+  if (!statusOut.ok) return null;
+  const dirty = statusOut.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.slice(3).trim()).filter((f) => f && !NOISE_PATHS.has(f));
   if (!dirty.length) return null;
-  tryGit(wt, ["checkout", "--", ".facet-acp-sessions.json"]);
-  const add = tryGitWithError(wt, ["add", "-A"]);
+  await gitAsync(wt, ["checkout", "--", ".facet-acp-sessions.json"]);
+  const add = await gitAsync(wt, ["add", "-A"], { timeout: 180000 });
   if (!add.ok) return null;
-  const staged = tryGit(wt, ["diff", "--cached", "--name-only"]);
+  const staged = await tryGitAsync(wt, ["diff", "--cached", "--name-only"], { timeout: 60000 });
   if (!staged) return null;
   const files = staged.split(/\r?\n/).filter(Boolean);
   const msg = `wip(${sprint.sprintId}/${packet.id}): 在途工作快照（未验收）`;
-  const commit = tryGitWithError(wt, ["-c", "user.name=Tide Sprint", "-c", "user.email=tide-sprint@local", "commit", "-m", msg]);
+  const commit = await gitAsync(wt, ["-c", "user.name=Tide Sprint", "-c", "user.email=tide-sprint@local", "commit", "-m", msg], { timeout: 180000 });
   if (!commit.ok) return null;
-  const sha = tryGit(wt, ["rev-parse", "HEAD"]);
+  const sha = await tryGitAsync(wt, ["rev-parse", "HEAD"], { timeout: 60000 });
   if (!sha) return null;
   const branch = `wip/${sprint.sprintId}/${packet.id}`;
-  const ref = tryGitWithError(sprint.repoRoot, ["branch", "-f", branch, sha]);
+  const ref = await gitAsync(sprint.repoRoot, ["branch", "-f", branch, sha], { timeout: 60000 });
   return { branch: ref.ok ? branch : null, sha, files: files.length, reason: String(reason ?? "").slice(0, 120), at: Date.now() };
 }
 
@@ -1236,6 +1243,44 @@ function commitPacketWorktree({ sprint, packet }) {
     }
   }
   const changedFiles = (tryGit(wt, ["diff", "--name-only", `${baseSha}..HEAD`]) || "").split(/\r?\n/).filter(Boolean);
+  return { ok: true, changed: changedFiles.length > 0, commitSha: head, changedFiles };
+}
+
+// 同上（commitPacketWorktree）的异步版本：runOnePacket 成功收尾走这里。大仓上
+// 一串 git（status 9.4s / add -A / commit / diff）同步跑会阻塞 loop 事件循环
+// 30s+，18 个 worker 同时收尾时把其它 worker 的超时/退出全部拖住。runRecover
+// 是同步 CLI 路径，仍保留同步版。
+async function commitPacketWorktreeAsync({ sprint, packet }) {
+  const wt = packet.worktree;
+  const baseSha = sprint.baseSha;
+  const statusOut = await gitAsync(wt, ["status", "--porcelain"], { timeout: 60000 });
+  const dirty = !statusOut.ok ? [] : statusOut.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.slice(3).trim()).filter((f) => f && !NOISE_PATHS.has(f));
+  if (dirty.length) {
+    // 与同步版同注释：禁止把 ignored 路径当显式 pathspec 传给 git add。
+    await gitAsync(wt, ["checkout", "--", ".facet-acp-sessions.json"], { timeout: 60000 });
+    const add = await gitAsync(wt, ["add", "-A"], { timeout: 180000 });
+    if (!add.ok) return { ok: false, error: add.stderr || "git add failed" };
+    const staged = await tryGitAsync(wt, ["diff", "--cached", "--name-only"], { timeout: 60000 });
+    if (staged) {
+      const msg = `sprint(${sprint.sprintId}): ${packet.id} ${String(packet.title ?? "").slice(0, 80)}`;
+      const commit = await gitAsync(wt, ["-c", "user.name=Tide Sprint", "-c", "user.email=tide-sprint@local", "commit", "-m", msg], { timeout: 180000 });
+      if (!commit.ok) return { ok: false, error: commit.stderr || "git commit failed" };
+    }
+  }
+  const head = await tryGitAsync(wt, ["rev-parse", "HEAD"], { timeout: 60000 });
+  if (!head || head === baseSha) {
+    return { ok: true, changed: false, commitSha: null, changedFiles: [] };
+  }
+  const branchCheckout = await gitAsync(wt, ["checkout", "-q", "-B", packet.branch], { timeout: 120000 });
+  if (!branchCheckout.ok) {
+    const ref = `refs/heads/${packet.branch}`;
+    const update = await gitAsync(wt, ["update-ref", ref, head], { timeout: 60000 });
+    const attach = update.ok ? await gitAsync(wt, ["symbolic-ref", "HEAD", ref], { timeout: 60000 }) : update;
+    if (!update.ok || !attach.ok) {
+      return { ok: false, error: branchCheckout.stderr || update.stderr || attach.stderr || "git checkout -B failed" };
+    }
+  }
+  const changedFiles = ((await tryGitAsync(wt, ["diff", "--name-only", `${baseSha}..HEAD`], { timeout: 120000 })) || "").split(/\r?\n/).filter(Boolean);
   return { ok: true, changed: changedFiles.length > 0, commitSha: head, changedFiles };
 }
 
@@ -1347,9 +1392,17 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
     const executeTurnFlow = async ({ firstPrompt, fullPrompt }) => {
       const heartbeatMs = Math.max(500, Number(env.FACET_SPRINT_HEARTBEAT_MS ?? 15000) || 15000);
       const heartbeat = () => {
-        packet.heartbeatAt = Date.now();
-        sprint.heartbeatAt = packet.heartbeatAt;
-        sprint.updatedAt = packet.heartbeatAt;
+        const now = Date.now();
+        packet.heartbeatAt = now;
+        sprint.heartbeatAt = now;
+        sprint.updatedAt = now;
+        // heartbeatAt 是存活标记（仓库内没有读它的人）。此前每个 worker 每 15s
+        // 各 persist 一次：18 槽 × 1/15s ≈ 1.2 次/秒全量重写 8MB 记录（读旧文件 +
+        // JSON.parse + pretty stringify + rename + 事件 diff），把 loop 主线程打满，
+        // 30 分钟 turn 超时定时器被饿到 31–39 分钟才落账（2027-01-02 实测）。
+        // 改为所有 worker 共用节流：每个心跳周期最多落盘一次。
+        if (now - lastSprintHeartbeatPersistAt < heartbeatMs) return;
+        lastSprintHeartbeatPersistAt = now;
         try { persist(); } catch { /* heartbeat must never break execution */ }
       };
       const heartbeatTimer = setInterval(heartbeat, heartbeatMs);
@@ -1653,7 +1706,7 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
           const parsed = outcome.parsed;
           packet.resultMarker = parsed.marker;
           packet.summary = parsed.summary;
-          let commit = commitPacketWorktree({ sprint, packet });
+          let commit = await commitPacketWorktreeAsync({ sprint, packet });
           commit = commitWithDocAutofill({ commit, stage: stage.id });
           if (commit.ok && commit.changed) {
             packet.commitSha = commit.commitSha;
@@ -1723,7 +1776,7 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
       recordTurnUsage(packet, outcome, Date.now() - turnStartedAt);
       if (outcome.kind === "stop") {
         packet.lastError = outcome.error;
-        const wip = snapshotPacketWorktree({ sprint, packet, reason: outcome.status });
+        const wip = await snapshotPacketWorktree({ sprint, packet, reason: outcome.status });
         if (wip) packet.wipSnapshot = wip;
         try { transitionPacketWorkflow(packet, outcome.status === "interrupted" ? "interrupted" : "failed", { actor: "runtime", reason: "packet turn stopped", evidence: { reason: outcome.error, wipBranch: wip?.branch ?? null, wipSha: wip?.sha ?? null } }); } catch { packet.status = outcome.status; packet.workflowState = outcome.status; }
         packet.finishedAt = Date.now();
@@ -1734,7 +1787,7 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
       const parsed = outcome.parsed;
       packet.resultMarker = parsed.marker;
       packet.summary = parsed.summary;
-      let commit = commitPacketWorktree({ sprint, packet });
+      let commit = await commitPacketWorktreeAsync({ sprint, packet });
       commit = commitWithDocAutofill({ commit });
       // Conditions derived from the actual diff (e.g. architecture_changed) must
       // be visible to the gate evaluator, so pin commit provenance first.
@@ -1780,7 +1833,7 @@ async function runOnePacket({ sprint, packet, harness, timeoutMs, config, deps, 
   } catch (err) {
     packet.lastError = String(err?.message ?? err);
     markFailureClassification(packet, packet.lastError);
-    const wip = snapshotPacketWorktree({ sprint, packet, reason: "runner-error" });
+    const wip = await snapshotPacketWorktree({ sprint, packet, reason: "runner-error" });
     if (wip) packet.wipSnapshot = wip;
     try { transitionPacketWorkflow(packet, "failed", { actor: "runtime", reason: "packet runner error", evidence: { reason: String(err?.message ?? err), wipBranch: wip?.branch ?? null, wipSha: wip?.sha ?? null } }); } catch { packet.status = "failed"; packet.workflowState = "failed"; }
   }

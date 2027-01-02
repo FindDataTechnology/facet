@@ -59,6 +59,7 @@ on:
       - "builtin-annotations.json"
       - "chart-replay-allowlist.json"
       - "facet-image-prune.json"
+      - "dsh-matrix/prune-control-plane.mjs"
       - ".github/workflows/facet-image.yml"
   workflow_dispatch:
 
@@ -80,7 +81,10 @@ env:
   CCR_IMAGE: ccr.ccs.tencentyun.com/finddata/zhiyantai-facet
   # 压缩体积上限（MB）。超了不是"优化建议"：同片 1.25GB 的教训写在 Dockerfile.facet
   # 头注里——每滚一版都要在 5.5GB 余量的 hostPath 节点上先驱逐一轮缓存。
-  SIZE_BUDGET_MB: "1000"
+  # 2027-01-02 ability-cloud-split 2.4：prune-control-plane 把 dsh 运行时家族（426 个包、
+  # ~600MB 未压缩）出树后实测 239MB（228MiB），与 dsh 家族删除前的 387MB 相比再降 148MB。
+  # 300 留 ~25% 余量——超了说明又有平台负重被烘回 facet 片。
+  SIZE_BUDGET_MB: "300"
 
 jobs:
   build-push:
