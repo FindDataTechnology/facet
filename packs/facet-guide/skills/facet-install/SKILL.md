@@ -1,6 +1,6 @@
 ---
 name: facet-install
-description: 装一个 FACET（facet）市场功能集（pack）到当前 harness——技能、persona、MCP 引用落进 harness 的技能目录。当用户说装功能集/套件/pack、facet install、install a facet pack 时使用。
+description: 装一个千面 FACET（facet）市场功能集（pack）到当前 harness——技能、persona、MCP 引用落进 harness 的技能目录。当用户说装功能集/套件/pack、facet install、install a facet pack 时使用。
 allowed-tools: Bash(facet:*)
 license: MIT
 metadata:
@@ -8,7 +8,7 @@ metadata:
   version: "1.13.0"
 ---
 
-# 装一个 FACET 功能集（facet-install）
+# 装一个千面功能集（facet-install）
 
 一个 **pack** = 内联技能 + persona 角色 + registry MCP 引用。装它就把这些落进你当前 harness 的技能目录，之后的会话就能用。
 
@@ -98,9 +98,9 @@ pack manifest 可声明 `harnessCompat`：
 - **Vague / 模糊进入**：用户说「给我装个 facet 包」没点名——`facet list --line` / `facet search` 列候选，等用户点名再装。
 - **Explicit / 明确点名**：用户说了 packRef 或「facet install <packRef>」——先 matrix / doctor 验兼容再执行。
 
-## 必要集与按需发现（装完 FACET 本体之后）
+## 必要集与按需发现（装完千面本体之后）
 
-装完 FACET 本体不是「就都能用了」，也不是「一次把所有 pack 都装上」。默认只装两个：
+装完千面本体不是「就都能用了」，也不是「一次把所有 pack 都装上」。默认只装两个：
 
 - `facet-guide`（本包）：安装、连通、排错的自解释入口。
 - **团队主理人**（官方种子 pack，市场 id `r6jfwR2ZXcgSLPoYqDhuKg`，`agent`）：之后装什么、建什么、怎么用 Tide，由它和你（用户）对话决定。
@@ -111,7 +111,7 @@ pack manifest 可声明 `harnessCompat`：
 2. `facet pack deps <packRef>` 先看这个包要什么：`pure-skills` 装完即用；`needs-local-base` 要本地平台栈（PG + 平台服务）；`remote-only` 只要 `wgk-` 调用键或进组；`verify-unknown` 如实标「待确认」，不许当能直接用。
 3. `facet install <packRef> --target <harness>` 只装这一个。
 
-**共享基座（知识库、永忆）不随 FACET 一律装**：第一个真正需要它的 pack 出现时，按 `pack deps` 的 `resolvedKind` 把基座起来，而不是先给所有人压一套存储。存储很重，不白给。
+**共享基座（知识库、永忆）不随千面一律装**：第一个真正需要它的 pack 出现时，按 `pack deps` 的 `resolvedKind` 把基座起来，而不是先给所有人压一套存储。存储很重，不白给。
 
 ### `pack deps` 的输入形态（重要）
 

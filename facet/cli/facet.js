@@ -835,7 +835,7 @@ export const COMMANDS = [
     exitCodes: {"0":"成功","1":"读取失败","2":"未知子命令/参数"},
     examples: ["facet slots show", "facet slots leases --json"],
     details: [
-      "槽位总量归 FACET（FACET_SLOT_TOTAL / 硬件上限），Tide workstream 只是领额度的消费者；show 会把总量、在跑、名义额度、租约与现场会话数摊开，便于核对是否超配。",
+      "槽位总量归千面 FACET（FACET_SLOT_TOTAL / 硬件上限），Tide workstream 只是领额度的消费者；show 会把总量、在跑、名义额度、租约与现场会话数摊开，便于核对是否超配。",
     ],
   },
   {
@@ -855,7 +855,7 @@ export const COMMANDS = [
       "  facet expose endpoints sync [--config <node.json>] [--out <path>] [--dry-run]",
     ],
     flags: [
-      { flag: "--hub <url>", desc: "FACET 地址（缺省 FACET_HUB_URL / FACET_URL / http://127.0.0.1:3155）" },
+      { flag: "--hub <url>", desc: "千面地址（缺省 FACET_HUB_URL / FACET_URL / http://127.0.0.1:3155）" },
       { flag: "--cookie <facet_auth>", desc: "远程 hub 的登录会话（也可设 FACET_EXPOSE_COOKIE）" },
       { flag: "--json", desc: "机器可读 JSON" },
       { flag: "--machine <id>", desc: "service add：机器 id 或名称（必给）" },
@@ -888,7 +888,7 @@ export const COMMANDS = [
       "facet expose audit --limit 50",
     ],
     details: [
-      "授权裁决在 FACET 边缘（lib/expose-authorize.js 纯函数，默认拒绝、现读目录不缓存）：private 同账号、granted 持 Ed25519 令牌（?grant= 或 Bearer，撤销下一请求生效）、public-anonymous 必须显式 pathPrefixes 且有限流/TTL。节点代理主动出站，不需要公网 IP/入站端口。",
+      "授权裁决在千面边缘（lib/expose-authorize.js 纯函数，默认拒绝、现读目录不缓存）：private 同账号、granted 持 Ed25519 令牌（?grant= 或 Bearer，撤销下一请求生效）、public-anonymous 必须显式 pathPrefixes 且有限流/TTL。节点代理主动出站，不需要公网 IP/入站端口。",
       "能力端点投影：带 --ability 的服务是能力端点的单一来源；同账号机器凭节点凭据（x-expose-machine + Bearer exn_…）可直达这类服务，并在 GET /api/expose/ability-endpoints 拉到 ability-endpoints/1（只有 url）。节点上 `facet expose endpoints sync` 或常驻 node 代理把它落成 ~/.facet/ability-endpoints.json（含调用头，0600），ACP 会话启动时按逻辑名挂载。",
       "枢纽直连（不依赖泛域名 DNS/TLS）：机器调用走 <hub>/api/expose/x/<slug><path>（只认同账号节点凭据、只放能力服务）；人类浏览器走 <hub>/api/expose/b/<slug><path>（正常 private 登录 / ?grant= 短链 / public-anonymous 裁决，私有页未登录会跳到 /api/expose/auth/login）。grant add 返回的 hubGrantUrl 就是给别的机器直接打开的链接。",
       "鉴权 provider 由 FACET_AUTH_MODE 配置（local 缺省 / oidc / forward-auth / tailscale / none）；本机回环直连 local/none 自动认作 owner。数据落 <DATA_ROOT>/expose/ 与 <DATA_ROOT>/auth/。",
@@ -1277,7 +1277,7 @@ export const COMMANDS = [
   },
   {
     name: "work",
-    summary: "FACET 本地任务执行面：声明/查看/驱动 work 卡（与内核 work 路由同一本账、同一引擎）",
+    summary: "千面本地任务执行面：声明/查看/驱动 work 卡（与内核 work 路由同一本账、同一引擎）",
     usage: "  facet work <declare|list|show|ledger|pause|resume|run-now|cancel|tick|up> [options]",
     usageLines: [
       "  facet work <declare|list|show|ledger|pause|resume|run-now|cancel|tick|up> [options]",
@@ -1321,7 +1321,7 @@ export const COMMANDS = [
   },
   {
     name: "capability",
-    summary: "FACET 能力集装配：从 pack 的能力清单按目标 + 角色 + 权限 + 预算装配最小充分集（capability-set/1 快照）",
+    summary: "千面能力集装配：从 pack 的能力清单按目标 + 角色 + 权限 + 预算装配最小充分集（capability-set/1 快照）",
     usage: "  facet capability <catalog|resolve> [options]",
     usageLines: [
       "  facet capability <catalog|resolve> [options]",
@@ -1467,13 +1467,13 @@ export const COMMANDS = [
       { flag: "--out <dir>", desc: "输出目录（缺省 ./dist/<pack-slug>）" },
       { flag: "--pack-id <id>", desc: "覆盖 pack id（manifest 不含 id 时建议提供）" },
       { flag: "--targets <a,b,c>", desc: "分发目标；缺省 workbuddy,codex,claude-code,doubao,wechat,feishu；可选 fd-pages" },
-      { flag: "--base-url <url>", desc: "FACET 市场地址（缺省 https://facet.finddatatech.cloud）" },
+      { flag: "--base-url <url>", desc: "千面市场地址（缺省 https://facet.finddatatech.cloud）" },
       { flag: "--public-url <url>", desc: "分发页发布后的 HTTPS 链接；提供后生成二维码与分享链接" },
       { flag: "--publish fd-pages", desc: "调用 fd-pages 管理 API 真实发布：preflight → publish/复用站点 → 回填公网 URL 重建二维码 → version upload" },
       { flag: "--slug <slug> / --site-id <id> / --ttl-hours <h>", desc: "publish：fd-pages 分享 slug、复用已有 siteId、新分享有效期（小时）" },
       { flag: "--fd-pages-cli <path>", desc: "publish：fd-pages CLI 路径（也可用 FD_PAGES_CLI；凭据读 FD_PAGES_URL / PAGES_API_TOKEN）" },
       { flag: "--telemetry / --telemetry-endpoint <url>", desc: "publish fd-pages：为发布页启用无 Cookie 访问统计（view/qr_click/copy_command），可覆盖上报端点" },
-      { flag: "--record / --tenant <id> / --actor <name>", desc: "发布后写入 FACET PostgreSQL 发布台账（仅 published 目标可入账；记录平台分享 expiresAt）" },
+      { flag: "--record / --tenant <id> / --actor <name>", desc: "发布后写入千面 PostgreSQL 发布台账（仅 published 目标可入账；记录平台分享 expiresAt）" },
       { flag: "releases <list|record|show|revoke> [--platform]", desc: "发布台账管理：列表、登记 release.json、查看详情（含 eventStats）、撤回登记；revoke 加 --platform 会调用 fd-pages revoke 真实撤回分享后再入账" },
       { flag: "--now <iso>", desc: "固定生成时间（测试/可复现构建）" },
       { flag: "--json", desc: "结构化输出（单行 JSON）" },
@@ -1493,12 +1493,12 @@ export const COMMANDS = [
       "安装类目标复用现有 facet install（WorkBuddy / Codex / Claude Code）；静态托管走 fd-pages。没有稳定公开 API 的平台只生成导入包与人工步骤，不模拟点击、不保存凭据，也不把未真实发起的发布记成 published。",
       "发布台账（pack_distribution_releases）只接受 status=published 且带真实 publicUrl 的目标；revoke 默认只登记台账撤回（platformRevoked=false），加 --platform 或 HTTP body platform:true 才会调用 fd-pages revoke 真实撤回分享后再登记台账（platformRevoked=true）。人侧台账管理面在 /pack-distributions，展示分享有效期/过期提示、访问统计，并可勾选真实撤回。",
       "访问统计默认关闭；加 --telemetry 后在发布页嵌入无 Cookie 内联 beacon，只上报 view/qr_click/copy_command 到 POST /api/pack-distribute/events（按 IP+siteId 限流、按 siteId+shareId 归因到最新发布记录），不采集身份信息；台账详情返回 eventStats。",
-      "生成的 index.html 自包含样式与脚本，不依赖 FACET 服务；manifest 的 dashboards[].files 会原样落到 dashboard/<id>/ 以便整目录托管。",
+      "生成的 index.html 自包含样式与脚本，不依赖千面服务；manifest 的 dashboards[].files 会原样落到 dashboard/<id>/ 以便整目录托管。",
     ],
   },
   {
     name: "goal",
-    summary: "FACET 目标驱动自迭代控制面（goal-loop/1）：目标契约、证据候选排序、双层收敛轮次与停机决策（PG 持久化）",
+    summary: "千面目标驱动自迭代控制面（goal-loop/1）：目标契约、证据候选排序、双层收敛轮次与停机决策（PG 持久化）",
     usage: "  facet goal <declare|add-candidate|list|show|status|tick|event|pause|resume|scan|drive|continue> [options]",
     usageLines: [
       "  facet goal <declare|add-candidate|list|show|status|tick|event|pause|resume|scan|drive|continue> [options]",
@@ -1926,7 +1926,7 @@ export const COMMANDS = [
   },
   {
     name: "msg",
-    summary: "FACET agent 通讯面：一份信封多种形式（notice/topic/alert/request/ask/handoff/delegate）的收发、认领、回复、结案与卡点扫描",
+    summary: "千面 agent 通讯面：一份信封多种形式（notice/topic/alert/request/ask/handoff/delegate）的收发、认领、回复、结案与卡点扫描",
     usage: "  facet msg <send|inbox|list|ack|reply|resolve|promote|scan> [options]",
     usageLines: [
       "  facet msg <send|inbox|list|ack|reply|resolve|promote|scan> [options]",
@@ -10989,7 +10989,7 @@ if (isMain) {
       await exitAfterFlush(code || 0);
     }
     // `facet work <declare|list|show|ledger|pause|resume|run-now|cancel|tick|up>`
-    // — FACET 本地任务执行面（openspec: facet-work-runtime 1.2）。实现在
+    // — 千面本地任务执行面（openspec: facet-work-runtime 1.2）。实现在
     // work-commands.mjs，复用 kernel work route（createWorkEngine/createWorkStore）
     // 与 ACP 会话运行时；与 task/metrics 一样的早期拦截，不进 parseArgs。
     if (rawArgs[0] === "work") {
@@ -11074,7 +11074,7 @@ if (isMain) {
       await exitAfterFlush(code);
     }
     // `facet goal <declare|add-candidate|list|show|status|tick|event|pause|resume>`
-    // — FACET 目标驱动自迭代控制面（goal-loop/1）。早期拦截，不进 parseArgs。
+    // — 千面目标驱动自迭代控制面（goal-loop/1）。早期拦截，不进 parseArgs。
     if (rawArgs[0] === "goal") {
       const { goalMain } = await import("./goal-commands.mjs");
       // Same ACP helper handover as `facet work`: goal drive --harness may open
@@ -11120,7 +11120,7 @@ if (isMain) {
       const code = await objectTemplateMain(rawArgs.slice(1));
       await exitAfterFlush(code);
     }
-    // `facet slots <show|leases>` — 本机槽位总量（FACET 拥有）与各 workstream
+    // `facet slots <show|leases>` — 本机槽位总量（千面拥有）与各 workstream
     // 已派额度。总量归平台，Tide 的 workstream 只是领额度的消费者。
     if (rawArgs[0] === "slots") {
       const { slotMain } = await import("./slot-commands.mjs");

@@ -487,6 +487,9 @@ app.use(rbacMiddleware({
   resolveUser,
   store: rbacStore,
   channel: "facet-api",
+  // 云端能力接入面自己有登录门（ability_login_required + loginUrl）。匿名 POST 交给它回话，
+  // 不要让 RBAC 先答"凭证非法"——两条门都说 401，但客户需要看到"请先登录"。
+  anonymousFallThroughPaths: ["/api/abilities/cloud-access/"],
   onError: (e) => console.error("[rbac] policy read degraded:", e.message),
 }));
 // ACP 会话的目录读改闸：fs 请求走同一颗裁决点 evaluateDirAccess（默认拒绝、

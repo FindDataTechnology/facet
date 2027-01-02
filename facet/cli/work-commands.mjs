@@ -31,6 +31,7 @@ import {
   appendTaskPlanEvent,
   summarizeTaskPlanEvent,
 } from "../../lib/capability-assembly-service.js";
+import { buildRuleCandidatesForTask } from "../../lib/task-plan-candidates.js";
 import { createWorkEngine, createSessionHarnessExecutor, createToolExecutor, workError } from "../../packages/facet-kernel/src/work.js";
 import { readExecutionPlanRecord } from "../../lib/execution-plan-store.js";
 import { materializePlanToWork, planCardWorkId, planMergeWorkId } from "../../server/execution-plan-work.js";
@@ -627,6 +628,12 @@ async function cmdDeclare({ flags, deps = {} }) {
     let taskPlanEvent = null;
     if (assembled?.capabilitySet && assembled?.registry) {
       try {
+        const candidates = buildRuleCandidatesForTask({
+          goal: assembled.capabilitySet.goal,
+          atoms: assembled.atoms,
+          taskId: task.id,
+          capabilitySet: assembled.capabilitySet,
+        });
         const planRecorded = appendTaskPlanEvent({
           store: ctx.store,
           taskId: task.id,
@@ -636,6 +643,7 @@ async function cmdDeclare({ flags, deps = {} }) {
           domain: typeof card?.domain === "string" && card.domain.trim() ? card.domain : "coding",
           now,
           splitGroup: `task:${task.id}`,
+          ...(candidates ? { candidates } : {}),
         });
         taskPlanEvent = summarizeTaskPlanEvent(planRecorded);
       } catch (err) {
