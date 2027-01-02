@@ -74,6 +74,8 @@ const ZH_ENTRIES = {
   expose: "对外入口",
   // 2026-12-31: 工作台入口（#/home，已登录后的默认工作面；五语已就位，这里补断言）。
   home: "工作台",
+  // 2027-01-02: 凭据可见面（#/credentials，f3fd360a18；五语已就位，这里补断言）。
+  credentials: "凭据",
 };
 const ZH_ACCOUNT = {
   menuLabel: "账号",

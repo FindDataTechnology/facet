@@ -6,7 +6,7 @@ wrapper cmd，每台机的 node 路径还不一样——漏一步就只在 push/
 固定成一条命令，幂等，重复跑只覆盖运行时文件，不动已有 vault 与 master.key。
 
 用法：
-  powershell -ExecutionPolicy Bypass -File install-cred-runtime.ps1 -Source C:\facet\cred -NodeId win-laptop-acp -Hosts windows-laptop,<windows-host-ip>
+  powershell -ExecutionPolicy Bypass -File install-cred-runtime.ps1 -Source C:\facet\cred -NodeId win-laptop-acp -Hosts <本机节点名>,<本机 tailnet 地址>
   powershell ... -File install-cred-runtime.ps1 -Source \\?\C:\repo -NoPg -NoPolicies
 
 参数：
