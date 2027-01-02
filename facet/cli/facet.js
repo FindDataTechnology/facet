@@ -2009,6 +2009,11 @@ export const COMMANDS = [
       { name: "consume-approval", summary: "动作执行后一次性消费已批准项" },
     ],
     exitCodes: {"0":"成功","1":"执行失败","2":"用法错误"},
+    examples: [
+      "facet governance modes",
+      "facet governance show production-release-approval",
+      "facet governance decide --action release.apply --resource service:facet@production --rbac allow",
+    ],
     details: [
       "动作治理只叠加约束：RBAC deny 永远优先，模式不能授予或放宽权限；未知动作/坏配置 fail-closed。",
       "预置模式：autonomous / guarded / production-release-approval（L5 生产发布可选模式）/ manual-only；客户可在 config/governance/ 自定义模式与绑定。",
